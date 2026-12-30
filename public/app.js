@@ -65,6 +65,7 @@ const posName = id => posOf(id)?.name || 'No position';
 const byName = (a, b) => P(a).name.localeCompare(P(b).name);
 // A team goes by its setter once it has one, unless someone typed a name.
 const teamName = t => {
+  if (T().done) return 'Team ' + (T().teams.indexOf(t) + 1); // past tournaments just number them
   if (t.name) return t.name; const id = (T().lineup[t.id] || {})['s:0'];
   return 'Team ' + (id && T().entries[id] && P(id) ? P(id).name : T().teams.indexOf(t) + 1);
 };
@@ -715,16 +716,16 @@ function buildPast(name, teams) {
 }
 /* fixing an old tournament later: its teams go back to text, and whoever was added or renamed is read in again */
 let mend = { id: null, text: '' };
-const oldTitle = (x, i) => x.name ? (/^team\b/i.test(x.name) ? x.name : x.name + ':') : 'Team ' + (i + 1);
+const oldTitle = (x, i) => 'Team ' + (i + 1);
 const teamsAsText = t => within(t, () => t.teams.map((x, i) => [x, i]).filter(([x]) => teamPlayers(x).length).map(([x, i]) => oldTitle(x, i) + '\n' + teamPlayers(x).map(s => P(s.id).name + (findPos(s.role, POSITIONS) ? ', ' + s.role.toLowerCase() : '')).join('\n')).join('\n\n'));
 const mendSheet = () => head('Edit teams', 'Cancel') + `<textarea id="mendText" data-f="mend" rows="14" aria-label="Teams">${esc(mend.text)}</textarea><div id="mendOut">${mendOut()}</div>`;
 const mendOut = () => { const l = parseTeams(mend.text); return `<button class="cta" style="margin:14px 0 8px" data-a="saveMend" ${l.length ? '' : 'disabled'}>Save ${plural(l.length, 'team')}</button><p class="note">One name per line, with a blank line between teams. Placings, scores and photos stay as they are.</p>${freshNames(l)}`; };
 function mendTeams(t, list) {
-  const n = buildPast(t.name, list), left = new Map(t.teams.map((x, i) => [x, oldTitle(x, i).replace(/:$/, '').toLowerCase()])), was = [], lineup = {};
+  const n = buildPast(t.name, list), left = new Map(t.teams.map((x, i) => [x, oldTitle(x, i).toLowerCase()])), was = [], lineup = {};
   // keep each team's own placing and games: by its title first, then by where it stood
   list.forEach((x, i) => { const o = [...left].find(([, name]) => name === (x.name || '').toLowerCase())?.[0]; if (o) { was[i] = o; left.delete(o); } });
   list.forEach((x, i) => { if (!was[i] && left.has(t.teams[i])) { was[i] = t.teams[i]; left.delete(t.teams[i]); } });
-  n.teams.forEach((x, i) => { const l = n.lineup[x.id]; if (was[i]) Object.assign(x, was[i], { name: x.name }); lineup[x.id] = l; });
+  n.teams.forEach((x, i) => { const l = n.lineup[x.id]; if (was[i]) Object.assign(x, was[i], { name: x.name || was[i].name }); lineup[x.id] = l; });
   Object.assign(t, { positions: n.positions, teams: n.teams, lineup, entries: { ...t.entries, ...n.entries } });
 }
 const addPastSheet = () => head('Add a past tournament') + `<label class="lab" for="oldName" style="margin-top:4px">Name</label><input id="oldName" data-f="oldName" value="${esc(old.name)}" autocomplete="off">
