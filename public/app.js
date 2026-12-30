@@ -614,7 +614,7 @@ function together() {
   for (const t of past()) within(t, () => { for (const x of t.teams) { const ids = [...new Set(teamPlayers(x).map(s => s.id))]; for (const a of ids) { played[a] = (played[a] || 0) + 1; for (const b of ids) if (a !== b) add(a, b); } } });
   return { with: m, played };
 }
-const times = n => n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times';
+const times = n => plural(n, 'time');
 /* final placings: team.f is 1 for the winner; two teams can share a place */
 const nth = n => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || 'th');
 const CUP = '<path d="M7 4h10v6a5 5 0 0 1-10 0zM7 6H4c0 3 1 4.500 3.200 5M17 6h3c0 3-1 4.500-3.200 5M12 15v4M8.500 20h7"/>';
