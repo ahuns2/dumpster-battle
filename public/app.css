@@ -42,7 +42,7 @@ svg{display:block}
 .seat span{font-size:13px;color:var(--mute);white-space:nowrap}
 
 /* list */
-.filters{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding:12px 18px 2px}
+.filters{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding:12px 18px 6px}
 .chip{flex:none;min-height:36px;padding:0 13px;border-radius:18px;background:var(--fill);font-size:15px;font-weight:550;position:relative}
 .chip::after{content:"";position:absolute;inset:-4px 0}
 .chip.on{background:var(--ink);color:var(--bg)}
@@ -148,6 +148,13 @@ button.row{padding:7px 0}
 .won{display:inline-flex;align-items:center;gap:5px;color:var(--link);font-weight:650;font-size:15px}.old .won svg{color:inherit}
 .stat{font:650 20px Archivo,sans-serif;font-variant-numeric:tabular-nums}
 .rec{display:flex;gap:8px;margin-bottom:4px}.rec span{flex:1;background:var(--fill);border-radius:12px;padding:11px 8px 9px;text-align:center;font-size:13px;color:var(--mute)}.rec b{display:block;font:650 23px/1.15 Archivo,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+
+.old>div>button{text-align:center;font-size:14px}
+.sets{flex:none;display:flex;gap:7px;margin-left:auto;font-size:14px;font-weight:450;color:var(--mute);font-variant-numeric:tabular-nums}.sets em{font-style:normal;min-width:17px;text-align:right}.vs .sets+b{margin-left:0}
+.score+.lab{margin-top:14px}
+
+/* rows that slide sideways never move up and down */
+.seats,.filters,.tray,.teambar,.board,.brk{overflow-y:hidden}
 
 /* calendar */
 .field{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:47px;padding:0 14px;border-radius:11px;background:var(--fill)}.field svg{flex:none;color:var(--mute)}.field.on{box-shadow:inset 0 0 0 2px var(--orange)}.field.on svg{color:var(--link)}.field .tbd{font-size:17px}
