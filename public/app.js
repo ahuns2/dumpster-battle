@@ -42,7 +42,7 @@ const POSITIONS = [
 const STATUS = { todo: 'To ask', asked: 'Asked', yes: 'Yes', no: 'No' };
 
 const newTour = (name, from) => ({
-  id: uid(), name, date: '', where: '', o: -Date.now() / 1000 | 0,
+  id: uid(), name, date: '', where: '', com: from?.com || '', o: -Date.now() / 1000 | 0,
   positions: structuredClone(from?.positions || POSITIONS),
   teams: (from?.teams || [1, 2, 3, 4]).map((_, i) => ({ id: uid(), name: '', k: i % 4 })),
   entries: {}, lineup: {}, games: {}, notes: {}, pics: {}, ...(from?.bo === 1 ? { bo: 1 } : {}),
@@ -181,7 +181,7 @@ function viewList() {
   }).join('');
   let h = `<header class="top">${titleBar(`<button class="round" data-a="add" aria-label="Add people">${svg(I.plus, 24, 2.6)}</button>`)}
     <button class="when" data-a="editTour" data-id="${t.id}">${t.date || t.where ? `<span><span class="nm">${t.date ? esc(niceDate(t.date)) : 'Add a date'}${countdown(t.date) ? `<b>${countdown(t.date)}</b>` : ''}</span><span class="nm">${t.where ? esc(t.where) : 'Add a place'}</span></span>` : '<u>Add the date and place</u>'}</button>
-    </header>${cover(n.yes, seats(), left > 0 ? plural(left, 'spot') + ' left' : left ? -left + ' too many' : 'Full house')}<div class="band">
+    ${Sync.state === 'moved' ? '<button class="alert" data-a="crew">The committee changed, so this phone is out of date. Tap to paste the new invite.</button>' : ''}</header>${cover(n.yes, seats(), left > 0 ? plural(left, 'spot') + ' left' : left ? -left + ' too many' : 'Full house')}<div class="band">
     <div class="seats">${strip}</div></div>`;
   if (!ids.length) return h + `<div class="empty"><h2>Who's playing?</h2><p>Copy the list out of your shared note and paste it here. Names under a heading like “Setters” get that position.</p><button class="cta" data-a="paste">Paste a list</button><button class="cta alt" data-a="add">Add people one by one</button>${Sync.available && !Sync.code ? '<button class="cta alt" data-a="crew">Join the DB Committee</button>' : ''}</div>`;
   h += `<div class="filters">${[['all', 'Everyone', ids.length], ['todo', 'To ask', n.todo], ['asked', 'Waiting on', n.asked], ['yes', 'Yes', n.yes], ['no', 'No', n.no]]
@@ -661,7 +661,7 @@ const pastSheet = id => () => {
   }).join('') + (Object.keys(placed()).length ? '' : '<p class="note" style="margin:14px 0">No teams were made for this one.</p>') +
     (started() ? `<span class="lab">Bracket</span>${bracketHtml(false)}` : '') + (poolGames().some(g => g.w) ? `<span class="lab">Pool play</span>${poolTableHtml()}${poolHtml(false)}` : '') + `<div style="height:22px"></div>${extras(t)}` +
     `<div style="margin-top:20px"><button class="cta alt" data-a="sharePast" data-id="${id}">Send these teams as text</button></div>
-    <label class="lab" for="pastName">Name</label><input id="pastName" data-f="pastName" data-id="${id}" value="${esc(t.name)}" autocomplete="off"><span class="lab">Date</span>${dateField('pastDate', id, t.date)}${calBox(id, t.date)}<label class="lab" for="pastWhere">Place</label><input id="pastWhere" data-f="pastWhere" data-id="${id}" value="${esc(t.where)}" autocomplete="off" autocapitalize="words">${venuePick(t, t.where, id)}
+    <label class="lab" for="pastName">Name</label><input id="pastName" data-f="pastName" data-id="${id}" value="${esc(t.name)}" autocomplete="off"><span class="lab">Date</span>${dateField('pastDate', id, t.date)}${calBox(id, t.date)}<label class="lab" for="pastWhere">Place</label><input id="pastWhere" data-f="pastWhere" data-id="${id}" value="${esc(t.where)}" autocomplete="off" autocapitalize="words">${venuePick(t, t.where, id)}<label class="lab" for="pastCom">Who was on the committee</label><input id="pastCom" data-f="pastCom" data-id="${id}" value="${esc(t.com)}" maxlength="200" placeholder="Names" autocomplete="off" autocapitalize="words">
     <button class="text" style="margin-top:12px" data-a="reopen" data-id="${id}">Go back to planning this one</button><br><button class="text red" data-a="delPast" data-id="${id}">Delete it</button>`);
 };
 /* typing in an old tournament: one block of names per team */
@@ -822,10 +822,10 @@ const toursSheet = () => head('Tournaments') + S.tours.filter(t => !t.done).map(
   <button class="text" data-a="addPast">Add a past tournament</button>${past().length ? '<br><button class="text" data-a="standings">Standings: wins and average finish</button><br><button class="text" data-a="pairs">Who has played together most</button>' : ''}
   <span class="lab">Done with ${esc(T().name)}?</span><button class="cta" data-a="newTour" data-s="same">Start ${esc(nextName().replace('Dumpster Battle ', ''))} with the same people</button><button class="cta alt" data-a="newTour">Start ${esc(nextName().replace('Dumpster Battle ', ''))} with an empty list</button><p class="note" style="margin-top:8px">${esc(T().name)} and its teams move to past tournaments.</p>
   <span class="lab">Appearance</span>${themeSeg()}
-  <span class="lab">DB Committee</span>${Sync.available ? `<p class="note">${Sync.code ? crewLine() : 'Only on this phone right now.'}</p><button class="text" data-a="crew">${Sync.code ? 'Invite or leave' : 'Share with the DB Committee'}</button>` : '<p class="note">Sharing between phones isn\'t set up yet, so everything stays on this phone.</p>'}
+  <span class="lab">DB Committee</span>${Sync.available ? `<p class="note">${Sync.code ? crewLine() : 'Only on this phone right now.'}</p><button class="text" data-a="crew">${Sync.code ? 'Manage the committee' : 'Share with the DB Committee'}</button>` : '<p class="note">Sharing between phones isn\'t set up yet, so everything stays on this phone.</p>'}
   <span class="lab">Players</span><button class="text" data-a="players">Let players follow along</button>
   <span class="lab">Backup</span><button class="text" data-a="backup">Save a backup</button><br><button class="text" data-a="restore">Open a backup</button>`;
-const crewLine = () => ({ ok: 'Shared with the DB Committee. Everything is up to date.', waiting: "Can't reach the shared list right now. Your changes will send when you're back online.", missing: "The committee's list can't be found.", off: 'Connecting…' })[Sync.state];
+const crewLine = () => ({ ok: 'Shared with the DB Committee. Everything is up to date.', waiting: "Can't reach the shared list right now. Your changes will send when you're back online.", missing: "The committee's list can't be found.", moved: 'The committee changed. Ask the owner for the new invite and paste it below.', off: 'Connecting…' })[Sync.state];
 let watchCode; // undefined until the server answers, null when the link is off
 const playersSheet = () => {
   if (!Sync.code) return head('Players') + '<p style="margin-bottom:16px">Players can follow along from a link. The list has to be shared with the DB Committee first, so there is something online to follow.</p><button class="cta" data-a="crew">Share with the DB Committee</button>';
@@ -838,16 +838,32 @@ const playersSheet = () => {
     <button class="text red" style="margin-top:12px" data-a="watchOff">Turn off the player link</button>`;
 };
 let joinText = '';
-const crewSheet = () => Sync.code ? head('DB Committee') + `<p style="margin-bottom:16px">${crewLine()}</p><button class="cta" data-a="invite">Send an invite</button><p class="note" style="margin:10px 0 18px">Anyone with the invite can see and change everything, so only send it to the committee.</p><button class="text red" data-a="leave">Stop sharing on this phone</button>`
-  : head('DB Committee') + `<label class="lab" for="joinCode" style="margin-top:4px">Got an invite? Paste it here</label><input id="joinCode" data-f="join" value="${esc(joinText)}" autocomplete="off" autocapitalize="none" placeholder="Invite code"><button class="cta" style="margin-top:12px" data-a="join">Join</button>
+let ownerTaken; // does the committee have an owner? undefined until the server answers
+const lostCrew = () => ['moved', 'missing'].includes(Sync.state);
+const crewSheet = () => {
+  if (!Sync.code || lostCrew()) return head('DB Committee') + (Sync.code ? `<p style="margin-bottom:6px">${crewLine()}</p>` : '') + `<label class="lab" for="joinCode" style="margin-top:4px">Got an invite? Paste it here</label><input id="joinCode" data-f="join" value="${esc(joinText)}" autocomplete="off" autocapitalize="none" placeholder="Invite code"><button class="cta" style="margin-top:12px" data-a="join">Join</button>
   <p class="note" style="margin-top:8px">Joining replaces what's on this phone with the committee's list.</p>
-  <span class="lab" style="margin-top:28px">First one here?</span><button class="cta alt" data-a="startCrew">Start the DB Committee with my list</button>`;
+  ${Sync.code ? '<button class="text red" style="margin-top:12px" data-a="leave">Stop sharing on this phone</button>' : '<span class="lab" style="margin-top:28px">First one here?</span><button class="cta alt" data-a="startCrew">Start the DB Committee with my list</button>'}`;
+  const invite = '<button class="cta" data-a="invite">Send an invite</button><p class="note" style="margin:10px 0 0">Anyone with the invite can see and change everything, so only send it to the committee.</p>';
+  const out = '<button class="text red" style="margin-top:18px" data-a="leave">Stop sharing on this phone</button>';
+  const top = head('DB Committee') + `<p style="margin-bottom:16px">${crewLine()}</p>`;
+  if (Sync.owner) return top + invite + `<span class="lab" style="margin-top:26px">You're the owner</span><button class="cta alt" data-a="changeCrew">Change the committee</button><p class="note" style="margin:8px 0 14px">Makes a new invite and shuts everyone else out until you send it to them.</p>
+    <button class="cta alt" data-a="copyOwner">Copy my owner code</button><p class="note" style="margin-top:8px">Keep it somewhere private, like a locked note. You'll need it to stay the owner on a new phone or if you delete the app.</p>${out}`;
+  if (ownerTaken === undefined) return top + '<p class="note">Checking who runs the committee…</p>' + out;
+  return top + (ownerTaken ? `<p class="note">Only the owner can invite people or change the committee.</p><label class="lab" for="ownerCode">Are you the owner? Paste your owner code</label><input id="ownerCode" data-f="ownerCode" value="${esc(ownerText)}" autocomplete="off" autocapitalize="none" placeholder="Owner code"><button class="cta alt" style="margin-top:12px" data-a="useOwner">Use this code</button>`
+    : invite + `<span class="lab" style="margin-top:26px">The committee has no owner yet</span><button class="cta alt" data-a="claim">Make me the owner</button><p class="note" style="margin-top:8px">Only the owner can invite people and change the committee. The first person to tap this gets it.</p>`) + out;
+};
+let ownerText = '', changing = false;
+const changeSheet = () => head('Change the committee', 'Cancel') + `<p style="margin-bottom:12px">This makes a new invite and turns off the old one. Everyone else loses access right away.</p><p style="margin-bottom:16px">Then send the new invite to whoever is staying or joining. Tournaments, stats, photos and notes all carry over, and the player link keeps working.</p>
+  <button class="cta" data-a="doChange" ${changing ? 'disabled' : ''}>${changing ? 'Moving everything over…' : 'Make a new invite'}</button><p class="note" style="margin-top:12px">This can't be undone. People you leave out may still have an old copy on their phone, but it won't update.</p>`;
+const changedSheet = () => head('New committee', 'Done') + `<p style="margin-bottom:16px">The old invite is off. Send the new one to everyone who's staying or joining.</p><button class="cta" data-a="invite">Send the new invite</button>`;
 const editTour = () => {
   const t = T(), per = t.positions.reduce((n, p) => n + p.n, 0);
   const step = (a, id, v, l) => `<div class="step"><button data-a="${a}" data-id="${esc(id)}" data-s="-1" aria-label="Fewer ${esc(l)}">−</button><output>${v}</output><button data-a="${a}" data-id="${esc(id)}" data-s="1" aria-label="More ${esc(l)}">+</button></div>`;
   return head('Edit tournament') + `<label class="lab" for="toname">Name</label><input id="toname" data-f="tour" value="${esc(t.name)}" autocomplete="off">
     <span class="lab">Date</span>${dateField('todate', 'cur', t.date)}${calBox('cur', t.date)}
     <label class="lab" for="towhere">Place</label><input id="towhere" data-f="where" value="${esc(t.where)}" placeholder="Gym, park or address" autocomplete="off" autocapitalize="words">${venuePick(t, t.where, t.id)}
+    <label class="lab" for="tocom">Who's on the committee</label><input id="tocom" data-f="com" value="${esc(t.com)}" maxlength="200" placeholder="Names" autocomplete="off" autocapitalize="words">
     <div class="row" style="margin-top:12px"><span style="flex:1">Teams</span>${step('teams', '', t.teams.length, 'teams')}</div>
     <span class="lab">Players per team, by position</span>${t.positions.map(p => `<div class="row"><button class="who" data-a="editPos" data-id="${esc(p.id)}"><span class="nm">${esc(p.name)}</span></button>${step('need', p.id, p.n, p.name)}</div>${p.id === 'h' ? '<p class="note" style="margin:8px 0">On a team, one hitter is the opposite and the rest are outsides.</p>' : ''}`).join('')}
     <button class="text" data-a="addPosition">Add a position</button>
@@ -996,12 +1012,27 @@ const A = {
     }
     ex.manual = true; drawSheet();
   },
-  crew() { joinText = ''; openSheet(crewSheet); },
+  async crew() {
+    joinText = ownerText = ''; ownerTaken = undefined; openSheet(crewSheet); if (!Sync.code || Sync.owner || lostCrew()) return;
+    try { ownerTaken = (await Sync.req('/owner')).taken; if (sheets.at(-1) === crewSheet) drawSheet(); } catch {}
+  },
+  async claim() { try { await Sync.claim(); toast("You're the owner"); } catch (e) { if (e.status === 403) ownerTaken = true; toast(e.status === 403 ? 'Someone else is already the owner' : "Couldn't reach the server"); } drawSheet(); },
+  async useOwner() {
+    const k = ownerText.toLowerCase().match(/(?<![a-z0-9])[a-z0-9]{32}(?![a-z0-9])/)?.[0]; if (!k) return toast("That doesn't look like an owner code");
+    try { await Sync.claim(k); toast("You're the owner"); drawSheet(); } catch (e) { toast(e.status === 403 ? "That code doesn't match" : "Couldn't reach the server"); }
+  },
+  copyOwner() { copy(`Dumpster Battle owner code. Keep this private.\n\nInvite code: ${Sync.code}\nOwner code: ${Sync.owner}\n\nOn a new phone: open the app, tap Join the DB Committee, and paste this whole message.`); },
+  changeCrew() { openSheet(changeSheet); },
+  async doChange() {
+    if (changing) return; changing = true; drawSheet();
+    try { await Sync.change(); changing = false; closeSheet(true); openSheet(changedSheet); }
+    catch (e) { changing = false; drawSheet(); toast(e.message === 'not synced' ? "This phone isn't up to date yet. Try again in a moment." : Sync.next ? 'The connection dropped. Check back here in a minute before you try again.' : "That didn't work. Nothing changed."); }
+  },
   async startCrew() { try { await Sync.create(last); for (const id in photos) photos[id].dirty = true; drawSheet(); } catch { toast("Couldn't reach the server. Try again in a minute."); } },
   async join() {
     const r = await Sync.join(joinText);
     if (r === 'ok') { load(Sync.view()); last = encode(S); store(); ui.team = -1; closeSheet(true); render(); Sync.pull(); toast("You're in"); }
-    else toast({ bad: "That doesn't look like an invite code", missing: 'No committee has that code', offline: "Couldn't reach the server" }[r]);
+    else toast({ bad: "That doesn't look like an invite code", missing: 'No committee has that code', old: 'That invite was replaced. Ask for the new one.', offline: "Couldn't reach the server" }[r]);
   },
   invite() { shareText(`Help plan ${T().name}\n\n1. Open ${location.href.split('#')[0]} in Safari, tap Share, then Add to Home Screen.\n2. Open the app, tap Join the DB Committee, and paste this code:\n\n${Sync.code}`); },
   async leave() { await Sync.leave(); drawSheet(); toast('Left. Your copy is still on this phone.'); },
@@ -1082,16 +1113,18 @@ document.addEventListener('input', e => {
   if (f === 'oldName') { old.name = v; return; }
   if (f === 'oldText') { old.text = v; $('#oldOut').innerHTML = oldOut(); return; }
   if (f === 'oldWhere') { old.where = v; return; }
-  if (f === 'pastWhere' || (f === 'pastName' && v.trim())) { const t = S.tours.find(x => x.id === el.dataset.id); if (f === 'pastWhere') t.where = v.trim(); else t.name = v.trim(); save(); return; }
+  if (f === 'pastWhere' || f === 'pastCom' || (f === 'pastName' && v.trim())) { const t = S.tours.find(x => x.id === el.dataset.id); if (f === 'pastWhere') t.where = v.trim(); else if (f === 'pastCom') t.com = v.trim(); else t.name = v.trim(); save(); return; }
   if (f === 'score') {
     const c = v.replace(/\D/g, '').slice(0, 2); if (c !== v) el.value = c; setPoint(el.dataset.id, el.dataset.s, c === '' ? null : +c); save(); render();
     const g = findGame(el.dataset.id); if (g && $('#finalBtn')) { $('#finalBtn').innerHTML = finalText(g); $('#finalBtn').className = 'cta' + (inOrder(g) ? '' : ' alt'); } return;
   }
   if (f === 'memo') { const p = P(el.dataset.id); if (p) { p.memo = v; save(); } return; }
   if (f === 'note') { const n = tourOf(el.dataset.t)?.notes?.[el.dataset.id]; if (n) { n.text = v; save(); render(); } return; }
+  if (f === 'ownerCode') { ownerText = v; return; }
   if (f === 'join') { joinText = v; return; }
   if (f === 'zoom') { crop.zoom = +v; placeCrop(); return; }
   if (f === 'where') T().where = v.trim();
+  else if (f === 'com') T().com = v.trim();
   else if (f === 'team') T().teams.find(t => t.id === el.dataset.id).name = v.trim();
   else if (!f || !v.trim()) return;
   else if (f === 'name') P(el.dataset.id).name = v.trim();
@@ -1123,7 +1156,7 @@ $('#restoreInput')?.addEventListener('change', async e => {
   if (!S) { const t = newTour('Dumpster Battle v7'); S = { v: 1, people: {}, tours: [t], cur: t.id }; }
   last = encode(S);
   Sync.on = {
-    status() { if (WATCH || sheets.length) redraw(); },
+    status() { if (WATCH || sheets.length || Sync.state === 'moved' || $('.alert')) redraw(); },
     data(m) { load(m); last = encode(S); store(); redraw(); },
     photos: () => photos,
     uploaded(id) { delete photos[id].dirty; DB.set('photo:' + id, photos[id]).catch(() => {}); },
@@ -1137,7 +1170,7 @@ $('#restoreInput')?.addEventListener('change', async e => {
     if (code && code !== c?.code) { c = { code }; if (S) { S.people = {}; S.tours = [newTour('')]; } }
     if (c) c.pending = {};
   }
-  if (c) { Sync.code = c.code; Sync.pending = c.pending; if (WATCH) { Sync.keep(); render(); } Sync.listen(); }
+  if (c) { Sync.code = c.code; Sync.pending = c.pending; Sync.owner = c.owner; Sync.next = c.next; if (WATCH) { Sync.keep(); render(); } if (Sync.next) Sync.settleMove(true); else Sync.listen(); }
   addEventListener('online', () => Sync.wake());
   document.addEventListener('visibilitychange', () => document.hidden || Sync.wake());
   navigator.storage?.persist?.().catch(() => {});

@@ -11,7 +11,7 @@ function encode(S) {
     for (const a of p.also || []) put(b + 'also/' + a, true);
   }
   S.tours.forEach((t, i) => {
-    const b = `tours/${t.id}/`; put(b + 'name', t.name); put(b + 'date', t.date); put(b + 'where', t.where); put(b + 'o', t.o ?? i); if (t.done) put(b + 'done', true); if (t.pub) put(b + 'pub', true);
+    const b = `tours/${t.id}/`; put(b + 'name', t.name); put(b + 'date', t.date); put(b + 'where', t.where); put(b + 'com', t.com); put(b + 'o', t.o ?? i); if (t.done) put(b + 'done', true); if (t.pub) put(b + 'pub', true);
     t.positions.forEach((p, j) => { const c = `${b}positions/${p.id}/`; put(c + 'name', p.name); put(c + 'n', p.n); put(c + 'o', j); });
     t.teams.forEach((x, j) => { const c = `${b}teams/${x.id}/`; put(c + 'name', x.name); put(c + 'k', x.k); put(c + 'f', x.f); put(c + 'sd', x.sd); put(c + 'o', j); });
     for (const [id, e] of Object.entries(t.entries)) { put(`${b}entries/${id}/status`, e.status); put(`${b}entries/${id}/pos`, e.pos); put(`${b}entries/${id}/r`, e.r); }
@@ -43,7 +43,7 @@ function decode(m) {
     }
     for (const [i, n] of Object.entries(v.notes || {})) if (okId(i) && typeof n?.text === 'string') notes[i] = { id: i, text: n.text.slice(0, 4000), at: Number(n.at) || 0 };
     for (const [i, at] of Object.entries(v.pics || {})) if (okId(i) && Number.isSafeInteger(at)) pics[i] = at;
-    return { games, notes, pics, ...(v.bo === 1 ? { bo: 1 } : {}), ...(v.pub === true ? { pub: true } : {}), ...(v.name === 'Dumpster Battle' ? { name: 'Dumpster Battle v7' } : {}), ...(v.done === true ? { done: true } : {}), o: Number(v.o) || 0, date: /^\d{4}-\d\d-\d\d$/.test(v.date) ? v.date : '', where: typeof v.where === 'string' ? v.where.slice(0, 80) : '', entries, lineup,
+    return { games, notes, pics, ...(v.bo === 1 ? { bo: 1 } : {}), ...(v.pub === true ? { pub: true } : {}), ...(v.name === 'Dumpster Battle' ? { name: 'Dumpster Battle v7' } : {}), ...(v.done === true ? { done: true } : {}), o: Number(v.o) || 0, date: /^\d{4}-\d\d-\d\d$/.test(v.date) ? v.date : '', where: typeof v.where === 'string' ? v.where.slice(0, 80) : '', com: typeof v.com === 'string' ? v.com.slice(0, 200) : '', entries, lineup,
       positions: list(v.positions, p => ({ n: Math.max(0, Math.min(12, p.n | 0)) })), teams: list(v.teams, x => ({ k: (x.k | 0) & 3, ...(Number.isInteger(x.f) && x.f > 0 && x.f < 13 ? { f: x.f } : {}), ...(Number.isInteger(x.sd) && x.sd > 0 && x.sd < 9 ? { sd: x.sd } : {}) }), true) };
   }).filter(t => t.positions.length && t.teams.length);
   return { people, tours };
@@ -56,7 +56,7 @@ const Sync = {
     const r = await fetch(`${API}/${this.code}${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
     if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status }); return r.json();
   },
-  keep() { return DB.set('sync', this.code ? { code: this.code, pending: this.pending } : null).catch(() => {}); },
+  keep() { return DB.set('sync', this.code ? { code: this.code, pending: this.pending, owner: this.owner, next: this.next } : null).catch(() => {}); },
   set(s) { if (this.state !== s) { this.state = s; this.on.status(); } },
   view() { return apply(this.mirror, this.pending); },
   get open() { return this.ws?.readyState === 1 && this.live; },
@@ -79,6 +79,7 @@ const Sync = {
     ws.onmessage = e => {
       if (ws !== this.ws) return; this.heard = Date.now(); if (e.data === 'pong') return;
       const m = JSON.parse(e.data);
+      if (m.moved) { this.drop(); clearTimeout(this.retry); if (!this.next) this.set('moved'); else if (!this.changing) this.settleMove(true); return; }
       if (m.all) { this.mirror = m.all; this.live = true; this.tries = 0; }
       if (m.set) this.mirror = apply(this.mirror, m.set);
       if (this.sent && (m.id === this.sent.id || m.refused === this.sent.id)) {
@@ -95,7 +96,7 @@ const Sync = {
   async lost() {
     this.drop(); this.set('waiting'); const code = this.code;
     this.tries = (this.tries || 0) + 1; this.retry = setTimeout(() => this.listen(), Math.min(30000, 1000 * 2 ** this.tries));
-    if (this.tries === 3) try { await this.req('/state'); } catch (e) { if (e.status === 404 && code === this.code) { clearTimeout(this.retry); this.set('missing'); } }
+    if (this.tries === 3) try { await this.req('/state'); } catch (e) { if ((e.status === 404 || e.status === 410) && code === this.code) { if (this.next && e.status === 410) return this.settleMove(true); clearTimeout(this.retry); this.set(e.status === 410 ? 'moved' : 'missing'); } }
   },
   async pull() {
     if (this.pulling) { this.again = true; return; } this.pulling = true;
@@ -106,18 +107,41 @@ const Sync = {
     this.pulling = false;
   },
   // iPhones silently cut connections in the background, so start a fresh one on return.
-  wake() { if (!this.code) return; if (!this.open || Date.now() - this.heard > 20000) this.listen(); else this.flush(); },
+  wake() { if (!this.code || this.state === 'moved') return; if (!this.open || Date.now() - this.heard > 20000) this.listen(); else this.flush(); },
+  fresh(n) { const abc = 'abcdefghjkmnpqrstuvwxyz23456789'; let s = ''; while (s.length < n) for (const x of crypto.getRandomValues(new Uint8Array(n))) if (x < 248 && s.length < n) s += abc[x % 31]; return s; },
+  // The owner code lives on this phone. It's saved before asking, so it can't get lost on the way.
+  async claim(key) {
+    const k = key || this.owner || this.fresh(32), had = this.owner; if (!key) { this.owner = k; await this.keep(); }
+    try { await this.req('/owner', 'PUT', { key: k }); } catch (e) { if (e.status === 403) { this.owner = key ? had : null; await this.keep(); } throw e; }
+    this.owner = k; await this.keep();
+  },
+  /* New committee: same list, new code. The new code is saved first, so a dropped
+     connection at the wrong moment can't lock the owner out. */
+  async change() {
+    if (!this.open || this.sent || this.busy || Object.keys(this.pending).length) throw new Error('not synced');
+    this.next ||= this.fresh(24); this.changing = true; await this.keep(); let err;
+    try { await this.req('/move', 'POST', { key: this.owner, to: this.next }); } catch (e) { err = e; }
+    try { if (!await this.settleMove(err)) throw err; } finally { this.changing = false; }
+  },
+  // Did the move go through? The old code says "gone" if it did.
+  async settleMove(err) {
+    let gone = !err; if (err) try { await this.req('/state'); } catch (e) { gone = e.status === 410; }
+    if (gone) { clearTimeout(this.retry); this.drop(); this.code = this.next; }
+    // No clear answer means it may still finish, so hold on to the new code.
+    if (gone || [400, 403, 409].includes(err.status)) this.next = null;
+    await this.keep(); if (gone || !this.ws) this.listen(); return gone;
+  },
   async create(all) {
-    const abc = 'abcdefghjkmnpqrstuvwxyz23456789', b = crypto.getRandomValues(new Uint8Array(24));
-    this.code = [...b].map(x => abc[x % abc.length]).join('');
+    this.code = this.fresh(24);
     try { await this.req('', 'PUT', all); } catch (e) { this.code = null; throw e; }
     this.pending = {}; this.mirror = { ...all }; await this.keep(); this.listen();
+    await this.claim().catch(() => {}); // whoever starts the committee owns it
   },
   async join(text) {
     const c = text.toLowerCase().match(/(?<![a-z0-9])[a-z0-9]{24}(?![a-z0-9])/)?.[0]; if (!c) return 'bad';
-    const old = this.code; this.code = c; let d;
-    try { d = await this.req('/state'); } catch (e) { this.code = old; return e.status === 404 ? 'missing' : 'offline'; }
-    this.pending = {}; this.mirror = d; await this.keep(); this.listen(); return 'ok';
+    const old = this.code, key = text.toLowerCase().match(/(?<![a-z0-9])[a-z0-9]{32}(?![a-z0-9])/)?.[0]; this.code = c; let d;
+    try { d = await this.req('/state'); } catch (e) { this.code = old; return e.status === 404 ? 'missing' : e.status === 410 ? 'old' : 'offline'; }
+    this.pending = {}; this.mirror = d; this.owner = null; await this.keep(); this.listen(); if (key) await this.claim(key).catch(() => {}); return 'ok';
   },
-  async leave() { clearTimeout(this.retry); this.drop(); this.code = null; this.pending = {}; this.mirror = {}; await this.keep(); this.set('off'); },
+  async leave() { clearTimeout(this.retry); this.drop(); this.code = this.owner = null; this.pending = {}; this.mirror = {}; await this.keep(); this.set('off'); },
 };

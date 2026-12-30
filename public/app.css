@@ -156,6 +156,8 @@ button.row{padding:7px 0}
 /* rows that slide sideways never move up and down */
 .seats,.filters,.tray,.teambar,.board,.brk{overflow-y:hidden}
 
+.alert{display:block;width:100%;margin-top:8px;padding:12px 14px;border-radius:12px;background:var(--orange);color:#140a04;font-size:15px;font-weight:600}
+
 /* calendar */
 .field{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:47px;padding:0 14px;border-radius:11px;background:var(--fill)}.field svg{flex:none;color:var(--mute)}.field.on{box-shadow:inset 0 0 0 2px var(--orange)}.field.on svg{color:var(--link)}.field .tbd{font-size:17px}
 .cal{margin-top:8px;padding:8px 10px 10px;border-radius:14px;background:var(--fill)}
