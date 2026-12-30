@@ -505,7 +505,7 @@ async function addPics(files) {
 /* ---------- the player page: same drawings, nothing to edit ---------- */
 let me = null; try { me = localStorage.getItem('me'); } catch {}
 const CAN = ['tab', 'playTab', 'person', 'past', 'close', 'standBy', 'career', 'pairs', 'me', 'theme'];
-const teamCards = () => T().teams.map(x => { const l = teamPlayers(x); return l.length ? `<section class="old" style="--t:${KINDS[x.k].bg}"><h3>${emblem(x.k, 20)}<span style="flex:1">${esc(teamName(x))}</span>${x.f === 1 ? `<span class="won">${svg(CUP, 17, 2)}Winner</span>` : x.f ? `<span class="note">${nth(x.f)}</span>` : ''}</h3><div>${l.map(s => `<button data-a="person" data-id="${s.id}">${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small></button>`).join('')}</div></section>` : ''; }).join('') || '<p class="note">No teams yet.</p>';
+const teamCards = () => T().teams.map(x => { const l = teamPlayers(x); return l.length ? `<section class="old" style="--t:${KINDS[x.k].bg}"><h3>${T().done ? '' : emblem(x.k, 20)}<span style="flex:1">${esc(teamName(x))}</span>${x.f === 1 ? `<span class="won">${svg(CUP, 17, 2)}Winner</span>` : x.f ? `<span class="note">${nth(x.f)}</span>` : ''}</h3><div>${l.map(s => `<button data-a="person" data-id="${s.id}">${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small></button>`).join('')}</div></section>` : ''; }).join('') || '<p class="note">No teams yet.</p>';
 const playerHead = (title, sub = '') => `<header class="top"><div class="bar"><h1 class="title">${esc(title)}</h1></div>${sub}${Sync.state === 'waiting' ? '<p class="note">No connection. Showing the last update.</p>' : ''}</header>`;
 function myGame() {
   const team = me && P(me) && placed()[me]?.team; if (!team) return '';
@@ -647,7 +647,7 @@ const recordOf = id => {
 // Everyone on their team, for each past tournament they played in.
 const teamsOf = id => past().map(t => within(t, () => {
   const x = placed()[id]?.team; if (!x) return '';
-  return `<section class="old" style="--t:${KINDS[x.k].bg}"><h3>${emblem(x.k, 22)}<span style="flex:1"><span class="nm">${esc(t.name)}</span><small>${esc([teamName(x), shortDate(t.date)].filter(Boolean).join(', '))}</small></span>${x.f ? `<span class="${x.f === 1 ? 'won' : 'note'}">${x.f === 1 ? svg(CUP, 17, 2) : ''}${nth(x.f)}</span>` : ''}</h3><div>${teamPlayers(x).map(s => { const b = `${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small>`; return s.id === id ? `<span class="self">${b}</span>` : `<button data-a="person" data-id="${s.id}">${b}</button>`; }).join('')}</div></section>`;
+  return `<section class="old" style="--t:${KINDS[x.k].bg}"><h3><span style="flex:1"><span class="nm">${esc(t.name)} Team</span><small>${esc(shortDate(t.date))}</small></span>${x.f ? `<span class="${x.f === 1 ? 'won' : 'note'}">${x.f === 1 ? svg(CUP, 17, 2) : ''}${nth(x.f)}</span>` : ''}</h3><div>${teamPlayers(x).map(s => { const b = `${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small>`; return s.id === id ? `<span class="self">${b}</span>` : `<button data-a="person" data-id="${s.id}">${b}</button>`; }).join('')}</div></section>`;
 })).join('');
 const matesOf = id => {
   const l = Object.entries(together().with[id] || {}).sort((a, b) => b[1] - a[1] || byName(a[0], b[0]));
@@ -667,7 +667,7 @@ const pairsSheet = () => {
 const pastSheet = id => () => {
   const t = S.tours.find(x => x.id === id); if (!t) return head('Deleted');
   return within(t, () => head(t.name) + (t.date || t.where ? `<p class="note">${esc([shortDate(t.date), t.where].filter(Boolean).join(' at '))}</p>` : '') + [...t.teams].sort((a, b) => (a.f || 99) - (b.f || 99)).map(x => {
-    const l = teamPlayers(x); return l.length ? `<section class="old" style="--t:${KINDS[x.k].bg}"><h3>${emblem(x.k, 20)}<span style="flex:1">${esc(teamName(x))}</span>${x.f === 1 ? `<span class="won">${svg(CUP, 17, 2)}Winner</span>` : ''}</h3><div>${l.map(s => `<span>${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small></span>`).join('')}</div>${placePick(t, x)}</section>` : '';
+    const l = teamPlayers(x); return l.length ? `<section class="old" style="--t:${KINDS[x.k].bg}"><h3><span style="flex:1">${esc(teamName(x))}</span>${x.f === 1 ? `<span class="won">${svg(CUP, 17, 2)}Winner</span>` : ''}</h3><div>${l.map(s => `<span>${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small></span>`).join('')}</div>${placePick(t, x)}</section>` : '';
   }).join('') + (Object.keys(placed()).length ? '' : '<p class="note" style="margin:14px 0">No teams were made for this one.</p>') +
     (started() ? `<span class="lab">Bracket</span>${bracketHtml(false)}` : '') + (poolGames().some(g => g.w) ? `<span class="lab">Pool play</span>${poolTableHtml()}${poolHtml(false)}` : '') + `<div style="height:22px"></div>${extras(t)}` +
     `<div style="margin-top:20px"><button class="cta alt" data-a="mendPast" data-id="${id}">Edit teams</button><button class="cta alt" data-a="sharePast" data-id="${id}">Send these teams as text</button></div>
