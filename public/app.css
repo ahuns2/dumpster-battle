@@ -150,6 +150,7 @@ button.row{padding:7px 0}
 .rec{display:flex;gap:8px;margin-bottom:4px}.rec span{flex:1;background:var(--fill);border-radius:12px;padding:11px 8px 9px;text-align:center;font-size:13px;color:var(--mute)}.rec b{display:block;font:650 23px/1.15 Archivo,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
 
 .old>div>button{text-align:center;font-size:14px}
+.old h3 small{font-weight:450;font-size:14px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,sans-serif}.old h3>svg{flex:none}.old .self .nm{font-weight:650}.old .self .av{box-shadow:0 0 0 2px var(--orange)}
 .sets{flex:none;display:flex;gap:7px;margin-left:auto;font-size:14px;font-weight:450;color:var(--mute);font-variant-numeric:tabular-nums}.sets em{font-style:normal;min-width:17px;text-align:right}.vs .sets+b{margin-left:0}
 .score+.lab{margin-top:14px}
 

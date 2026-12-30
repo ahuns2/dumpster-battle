@@ -504,7 +504,7 @@ async function addPics(files) {
 
 /* ---------- the player page: same drawings, nothing to edit ---------- */
 let me = null; try { me = localStorage.getItem('me'); } catch {}
-const CAN = ['tab', 'playTab', 'person', 'past', 'close', 'standBy', 'pairs', 'me', 'theme'];
+const CAN = ['tab', 'playTab', 'person', 'past', 'close', 'standBy', 'career', 'pairs', 'me', 'theme'];
 const teamCards = () => T().teams.map(x => { const l = teamPlayers(x); return l.length ? `<section class="old" style="--t:${KINDS[x.k].bg}"><h3>${emblem(x.k, 20)}<span style="flex:1">${esc(teamName(x))}</span>${x.f === 1 ? `<span class="won">${svg(CUP, 17, 2)}Winner</span>` : x.f ? `<span class="note">${nth(x.f)}</span>` : ''}</h3><div>${l.map(s => `<button data-a="person" data-id="${s.id}">${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small></button>`).join('')}</div></section>` : ''; }).join('') || '<p class="note">No teams yet.</p>';
 const playerHead = (title, sub = '') => `<header class="top"><div class="bar"><h1 class="title">${esc(title)}</h1></div>${sub}${Sync.state === 'waiting' ? '<p class="note">No connection. Showing the last update.</p>' : ''}</header>`;
 function myGame() {
@@ -528,10 +528,10 @@ function viewLive() {
 }
 function viewStats() {
   const mine = me && P(me);
-  return playerHead('Stats') + `<section class="group" style="padding-top:8px">${mine ? `<button class="row" data-a="person" data-id="${me}">${face(me)}<span style="flex:1"><span class="nm">${esc(mine.name)}</span><span class="sub">That's you</span></span><span class="btn link" style="line-height:36px">My stats</span></button>${recordOf(me).split('<div class="row"')[0]}<div style="height:18px"></div>` : Object.keys(S.people).length ? '<p class="note" style="margin-bottom:12px">Tap your name, then “This is me”, to keep your stats up top.</p>' : ''}${standBody()}${past().length ? '<button class="text" data-a="pairs">Who has played together most</button>' : ''}</section><div class="pad"></div>`;
+  return playerHead('Stats') + `<section class="group" style="padding-top:8px">${mine ? `<button class="row" data-a="person" data-id="${me}">${face(me)}<span style="flex:1"><span class="nm">${esc(mine.name)}</span><span class="sub">That's you</span></span><span class="btn link" style="line-height:36px">My teams</span></button>${recordOf(me)}<div style="height:18px"></div>` : Object.keys(S.people).length ? '<p class="note" style="margin-bottom:12px">Tap any name to see their teams and past teammates. Tap yours, then “This is me”, to keep your stats up top.</p>' : ''}${standBody()}${past().length ? '<button class="text" data-a="pairs">Who has played together most</button>' : ''}</section><div class="pad"></div>`;
 }
 const viewPast = () => playerHead('Past tournaments') + `<section class="group" style="padding-top:8px">${past().map(t => `<button class="row" data-a="past" data-id="${t.id}"><span style="flex:1"><span class="nm">${esc(t.name)}</span><span class="sub">${esc([shortDate(t.date), t.where].filter(Boolean).join(' at '))}</span><span class="sub">${esc(winners(t) ? 'Won by ' + winners(t) : '')}</span></span><span class="btn link" style="line-height:36px">See teams</span></button>`).join('') || '<p class="note">None yet.</p>'}<span class="lab" style="margin-top:28px">Appearance</span>${themeSeg()}</section><div class="pad"></div>`;
-const playerSheet = id => () => P(id) ? head(P(id).name) + `<div class="face">${face(id)}<button class="btn" data-a="me" data-id="${id}" aria-pressed="${me === id}">${me === id ? 'Not me' : 'This is me'}</button></div>${recordOf(id) || '<p class="note" style="margin-top:14px">No results yet.</p>'}${historyOf(id)}` : head('Removed');
+const playerSheet = id => () => P(id) ? head(P(id).name) + `<div class="face">${face(id)}<button class="btn" data-a="me" data-id="${id}" aria-pressed="${me === id}">${me === id ? 'Not me' : 'This is me'}</button></div>${careerOf(id)}` : head('Removed');
 const playerPast = id => () => { const t = tourOf(id); return t ? within(t, () => head(t.name) + `<p class="note">${esc([shortDate(t.date), t.where].filter(Boolean).join(' at '))}</p>${teamCards()}${started() ? `<span class="lab">Bracket</span>${bracketHtml(false)}` : ''}${poolGames().some(g => g.w) ? `<span class="lab">Pool play</span>${poolTableHtml()}${poolHtml(false)}` : ''}`) : head('Gone'); };
 
 /* ---------- people tab ---------- */
@@ -582,7 +582,7 @@ const personSheet = id => () => {
     <label class="lab" for="pname">Name</label><input id="pname" data-f="name" data-id="${id}" value="${esc(p.name)}" autocomplete="off" autocapitalize="words">
     ${e ? `<span class="lab">Coming?</span><div class="seg">${Object.entries(STATUS).map(([k, l]) => `<button class="${e.status === k ? 'on is-' + k : ''}" aria-pressed="${e.status === k}" data-a="status" data-id="${id}" data-s="${k}">${k === 'todo' ? '' : svg(MARK[k], 16, k === 'asked' ? 2.2 : 3)}${l}</button>`).join('')}</div>` : ''}
     <span class="lab">${e ? 'Playing' : 'Main position'}</span>${chips('pos', id, x => (e ? e.pos : p.pos) === x)}
-    <span class="lab">Can also play</span>${chips('also', id, x => (p.also || []).includes(x))}<label class="lab" for="pmemo">Committee notes</label><textarea id="pmemo" data-f="memo" data-id="${id}" rows="3" maxlength="4000" placeholder="Anything worth knowing">${esc(p.memo)}</textarea><p class="note" style="margin-top:6px">Only the committee sees these.</p>${recordOf(id)}${historyOf(id)}
+    <span class="lab">Can also play</span>${chips('also', id, x => (p.also || []).includes(x))}<label class="lab" for="pmemo">Committee notes</label><textarea id="pmemo" data-f="memo" data-id="${id}" rows="3" maxlength="4000" placeholder="Anything worth knowing">${esc(p.memo)}</textarea><p class="note" style="margin-top:6px">Only the committee sees these.</p>${careerOf(id)}
     <div style="margin-top:20px">${e ? `<button class="text red" data-a="unlist" data-id="${id}">Take off this list</button>` : `<button class="cta" data-a="enlist" data-id="${id}">Add to ${esc(T().name)}</button><button class="text red" style="margin-top:8px" data-a="delPerson" data-id="${id}">Delete person</button>${together().played[id] ? '<p class="note">This also takes them out of past tournaments.</p>' : ''}`}</div>`;
 };
 
@@ -642,12 +642,22 @@ const standBody = () => {
 };
 const recordOf = id => {
   const r = results()[id]; if (!r) return '';
-  return `<span class="lab">Record</span><div class="rec"><span><b>${r.wins}</b>${r.wins === 1 ? 'win' : 'wins'}</span><span><b>${r.avg.toFixed(1)}</b>average finish</span><span><b>${r.list.length}</b>${r.list.length === 1 ? 'tournament' : 'tournaments'}</span></div>${r.list.map(x => `<div class="row" style="min-height:48px"><span style="flex:1"><span class="nm">${esc(x.t.name)}</span><span class="sub">${esc(x.team)}</span></span><span class="${x.f === 1 ? 'won' : 'note'}">${x.f === 1 ? svg(CUP, 17, 2) : ''}${nth(x.f)}</span></div>`).join('')}`;
+  return `<span class="lab">Record</span><div class="rec"><span><b>${r.wins}</b>${r.wins === 1 ? 'win' : 'wins'}</span><span><b>${r.avg.toFixed(1)}</b>average finish</span><span><b>${r.list.length}</b>${r.list.length === 1 ? 'tournament' : 'tournaments'}</span></div>`;
 };
-const historyOf = id => {
-  const h = together(), l = Object.entries(h.with[id] || {}).sort((a, b) => b[1] - a[1] || byName(a[0], b[0]));
-  if (!h.played[id]) return past().length ? `<span class="lab">Played with</span><p class="note">Not in any past tournaments yet.</p>` : '';
-  return `<span class="lab">Played with, over ${plural(h.played[id], 'past tournament')}</span>${l.map(([i, n]) => `<div class="row">${face(i)}<span class="nm" style="flex:1">${esc(P(i).name)}</span><span class="note">${times(n)}</span></div>`).join('')}`;
+// Everyone on their team, for each past tournament they played in.
+const teamsOf = id => past().map(t => within(t, () => {
+  const x = placed()[id]?.team; if (!x) return '';
+  return `<section class="old" style="--t:${KINDS[x.k].bg}"><h3>${emblem(x.k, 22)}<span style="flex:1"><span class="nm">${esc(t.name)}</span><small>${esc([teamName(x), shortDate(t.date)].filter(Boolean).join(', '))}</small></span>${x.f ? `<span class="${x.f === 1 ? 'won' : 'note'}">${x.f === 1 ? svg(CUP, 17, 2) : ''}${nth(x.f)}</span>` : ''}</h3><div>${teamPlayers(x).map(s => { const b = `${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small>`; return s.id === id ? `<span class="self">${b}</span>` : `<button data-a="person" data-id="${s.id}">${b}</button>`; }).join('')}</div></section>`;
+})).join('');
+const matesOf = id => {
+  const l = Object.entries(together().with[id] || {}).sort((a, b) => b[1] - a[1] || byName(a[0], b[0]));
+  return l.map(([i, n]) => `<button class="row" data-a="person" data-id="${i}">${face(i)}<span class="nm" style="flex:1">${esc(P(i).name)}</span><span class="note">${times(n)}</span></button>`).join('') || '<p class="note" style="margin-top:12px">No past teammates yet.</p>';
+};
+let careerTab = 'teams';
+const careerOf = id => {
+  if (!past().length) return ''; const n = together().played[id];
+  if (!n) return '<span class="lab">Past tournaments</span><p class="note">Not in any past tournaments yet.</p>';
+  return `${recordOf(id)}<div class="seg" style="margin-top:20px">${[['teams', 'Teams'], ['mates', 'Past teammates']].map(([k, l]) => `<button class="${careerTab === k ? 'on' : ''}" aria-pressed="${careerTab === k}" data-a="career" data-id="${k}">${l}</button>`).join('')}</div>${careerTab === 'teams' ? teamsOf(id) : `<p class="note" style="margin:10px 0 2px">Times on the same team, over ${plural(n, 'past tournament')}.</p>${matesOf(id)}`}`;
 };
 const pairsSheet = () => {
   const h = together().with, l = []; for (const a in h) for (const b in h[a]) if (a < b) l.push([a, b, h[a][b]]);
@@ -1047,6 +1057,7 @@ const A = {
   },
   place1(d) { change(() => { const x = S.tours.find(t => t.id === d.t).teams.find(x => x.id === d.id); if (x.f === +d.s) delete x.f; else x.f = +d.s; }); },
   venue(d) { if (d.id === 'old') { old.where = d.s; return drawSheet(); } change(() => { S.tours.find(t => t.id === d.id).where = d.s; }); },
+  career(d) { careerTab = d.id; drawSheet(); },
   standings() { openSheet(standSheet); },
   standBy(d) { standBy = d.id; if (WATCH) render(); else drawSheet(); },
   past(d) { openSheet((WATCH ? playerPast : pastSheet)(d.id)); },
