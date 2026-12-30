@@ -1,0 +1,111 @@
+'use strict';
+/* Shared crew data. Every value has its own path, so two people editing
+   different things never overwrite each other. Edits made offline wait in
+   `pending` and go out when the phone is back online. */
+const okId = s => /^\w+$/.test(s), okImg = s => typeof s === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s);
+function encode(S) {
+  const m = {}, put = (p, v) => { if (v !== null && v !== undefined && v !== '') m[p] = v; };
+  for (const p of Object.values(S.people)) {
+    const b = `people/${p.id}/`; put(b + 'name', p.name); put(b + 'pos', p.pos); put(b + 'ph', p.ph);
+    for (const a of p.also || []) put(b + 'also/' + a, true);
+  }
+  S.tours.forEach((t, i) => {
+    const b = `tours/${t.id}/`; put(b + 'name', t.name); put(b + 'date', t.date); put(b + 'o', t.o ?? i);
+    t.positions.forEach((p, j) => { const c = `${b}positions/${p.id}/`; put(c + 'name', p.name); put(c + 'n', p.n); put(c + 'o', j); });
+    t.teams.forEach((x, j) => { const c = `${b}teams/${x.id}/`; put(c + 'name', x.name); put(c + 'k', x.k); put(c + 'o', j); });
+    for (const [id, e] of Object.entries(t.entries)) { put(`${b}entries/${id}/status`, e.status); put(`${b}entries/${id}/pos`, e.pos); put(`${b}entries/${id}/r`, e.r); }
+    for (const [x, l] of Object.entries(t.lineup)) for (const [k, id] of Object.entries(l)) put(`${b}lineup/${x}/${k}`, id);
+  });
+  return m;
+}
+function apply(m, d) { const o = { ...m }; for (const k in d) if (d[k] === null) delete o[k]; else o[k] = d[k]; return o; }
+function diff(a, b) { const d = {}; for (const k in b) if (a[k] !== b[k]) d[k] = b[k]; for (const k in a) if (!(k in b)) d[k] = null; return d; }
+// Rebuild the plan from paths, dropping anything half-deleted or malformed.
+function decode(m) {
+  const root = Object.create(null);
+  for (const k in m) { let o = root; const p = k.split('/'), last = p.pop(); for (const x of p) { if (typeof o[x] !== 'object') o[x] = Object.create(null); o = o[x]; } o[last] = m[k]; }
+  const list = (o, f, blank) => Object.entries(o || {}).filter(([id, v]) => okId(id) && v && typeof v === 'object' && (blank || typeof v.name === 'string')).sort((a, b) => (a[1].o ?? 0) - (b[1].o ?? 0) || (a[0] < b[0] ? -1 : 1)).map(([id, v]) => ({ id, name: String(v.name ?? '').slice(0, 80), ...f(v) }));
+  const people = {};
+  for (const p of list(root.people, v => ({ pos: v.pos || null, also: Object.keys(v.also || {}), ...(v.ph ? { ph: v.ph } : {}) }))) people[p.id] = p;
+  const tours = list(root.tours, v => {
+    const entries = {}, lineup = {}, seen = new Set();
+    for (const [i, e] of Object.entries(v.entries || {})) if (people[i] && ['todo', 'asked', 'yes', 'no'].includes(e.status)) entries[i] = { pos: e.pos || null, status: e.status, ...(Number.isFinite(e.r) ? { r: e.r } : {}) };
+    for (const [x, l] of Object.entries(v.lineup || {})) { lineup[x] = {}; for (const [k, i] of Object.entries(l || {})) if (entries[i] && !seen.has(i)) { seen.add(i); lineup[x][k] = i; } }
+    return { o: Number(v.o) || 0, date: /^\d{4}-\d\d-\d\d$/.test(v.date) ? v.date : '', entries, lineup,
+      positions: list(v.positions, p => ({ n: Math.max(0, Math.min(6, p.n | 0)) })), teams: list(v.teams, x => ({ k: (x.k | 0) & 3 }), true) };
+  }).filter(t => t.positions.length && t.teams.length);
+  return { people, tours };
+}
+
+const Sync = {
+  code: null, pending: {}, mirror: {}, state: 'off', ws: null, sent: null, on: null, // `on` = callbacks from the app
+  get available() { return !!CREW_API; },
+  async req(path, method = 'GET', body) {
+    const r = await fetch(`${CREW_API}/${this.code}${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
+    if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status }); return r.json();
+  },
+  keep() { return DB.set('sync', this.code ? { code: this.code, pending: this.pending } : null).catch(() => {}); },
+  set(s) { if (this.state !== s) { this.state = s; this.on.status(); } },
+  view() { return apply(this.mirror, this.pending); },
+  get open() { return this.ws?.readyState === 1 && this.live; },
+  push(d) { if (!this.code || !Object.keys(d).length) return; Object.assign(this.pending, d); this.keep(); clearTimeout(this.t); this.t = setTimeout(() => this.flush(), 200); },
+  // Photos go first, so nobody is told about a picture that isn't there yet.
+  async flush() {
+    if (!this.open || this.busy || this.sent) return; this.busy = true; let wait = 0;
+    try {
+      for (const [id, p] of Object.entries(this.on.photos())) if (p.dirty) { const at = p.at; await this.req('/photos/' + id, 'PUT', { full: p.full, thumb: p.thumb, at }); if (p.at === at) this.on.uploaded(id); }
+    } catch { wait = 15000; }
+    this.busy = false;
+    if (wait) { this.set('waiting'); this.t = setTimeout(() => this.flush(), wait); return; }
+    if (!this.open) return;
+    if (!Object.keys(this.pending).length) return this.set('ok');
+    this.sent = { id: Math.random(), set: { ...this.pending } }; this.ws.send(JSON.stringify(this.sent));
+  },
+  listen() {
+    clearTimeout(this.retry); this.drop(); if (!this.code) return;
+    const ws = this.ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}${CREW_API}/${this.code}/live`);
+    ws.onmessage = e => {
+      if (ws !== this.ws) return; this.heard = Date.now(); if (e.data === 'pong') return;
+      const m = JSON.parse(e.data);
+      if (m.all) { this.mirror = m.all; this.live = true; this.tries = 0; }
+      if (m.set) this.mirror = apply(this.mirror, m.set);
+      if (this.sent && (m.id === this.sent.id || m.refused === this.sent.id)) {
+        for (const k in this.sent.set) if (this.pending[k] === this.sent.set[k]) delete this.pending[k];
+        this.sent = null; this.keep();
+      }
+      this.on.data(this.view()); this.pull(); this.flush();
+    };
+    ws.onclose = () => { if (ws === this.ws) this.lost(); };
+    this.beat = setInterval(() => { if (Date.now() - this.heard > 65000) return this.lost(); if (ws.readyState === 1) ws.send('ping'); }, 25000);
+    this.heard = Date.now();
+  },
+  drop() { clearInterval(this.beat); const w = this.ws; this.ws = this.sent = null; this.live = false; if (w) { w.onclose = null; try { w.close(); } catch {} } },
+  async lost() {
+    this.drop(); this.set('waiting'); const code = this.code;
+    this.tries = (this.tries || 0) + 1; this.retry = setTimeout(() => this.listen(), Math.min(30000, 1000 * 2 ** this.tries));
+    if (this.tries === 3) try { await this.req('/state'); } catch (e) { if (e.status === 404 && code === this.code) { clearTimeout(this.retry); this.set('missing'); } }
+  },
+  async pull() {
+    if (this.pulling) { this.again = true; return; } this.pulling = true;
+    do {
+      this.again = false;
+      for (const id of this.on.wanted()) try { const p = await this.req('/photos/' + id); if (okImg(p.full) && okImg(p.thumb)) await this.on.photo(id, { full: p.full, thumb: p.thumb, at: p.at }); } catch (e) { if (!e.status) break; }
+    } while (this.again);
+    this.pulling = false;
+  },
+  // iPhones silently cut connections in the background, so start a fresh one on return.
+  wake() { if (!this.code) return; if (!this.open || Date.now() - this.heard > 20000) this.listen(); else this.flush(); },
+  async create(all) {
+    const abc = 'abcdefghjkmnpqrstuvwxyz23456789', b = crypto.getRandomValues(new Uint8Array(24));
+    this.code = [...b].map(x => abc[x % abc.length]).join('');
+    try { await this.req('', 'PUT', all); } catch (e) { this.code = null; throw e; }
+    this.pending = {}; this.mirror = { ...all }; await this.keep(); this.listen();
+  },
+  async join(text) {
+    const c = text.toLowerCase().match(/(?<![a-z0-9])[a-z0-9]{24}(?![a-z0-9])/)?.[0]; if (!c) return 'bad';
+    const old = this.code; this.code = c; let d;
+    try { d = await this.req('/state'); } catch (e) { this.code = old; return e.status === 404 ? 'missing' : 'offline'; }
+    this.pending = {}; this.mirror = d; await this.keep(); this.listen(); return 'ok';
+  },
+  async leave() { clearTimeout(this.retry); this.drop(); this.code = null; this.pending = {}; this.mirror = {}; await this.keep(); this.set('off'); },
+};

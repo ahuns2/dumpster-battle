@@ -1,0 +1,719 @@
+'use strict';
+/* ---------- storage: one record for the plan, one per photo ---------- */
+/* light, dark, or whatever the phone is set to; remembered on this phone */
+const root = document.documentElement, given = root.dataset.theme;
+let theme = 'auto'; try { theme = localStorage.getItem('theme') || 'auto'; } catch {}
+function setTheme(t) {
+  theme = t; const v = t === 'auto' ? given : t;
+  if (v) root.dataset.theme = v; else delete root.dataset.theme;
+  try { localStorage.setItem('theme', t); } catch {}
+  document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor;
+}
+setTheme(theme);
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => setTheme(theme));
+
+const DB = {
+  open() {
+    return this.p ||= new Promise((ok, no) => {
+      const r = indexedDB.open('dumpster', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+    });
+  },
+  async run(mode, fn) {
+    const db = await this.open();
+    return new Promise((ok, no) => {
+      const t = db.transaction('kv', mode), q = fn(t.objectStore('kv'));
+      t.oncomplete = () => ok(q?.result); t.onerror = t.onabort = () => no(t.error);
+    });
+  },
+  get(k) { return this.run('readonly', s => s.get(k)); },
+  set(k, v) { return this.run('readwrite', s => s.put(v, k)); },
+  del(k) { return this.run('readwrite', s => s.delete(k)); },
+  keys() { return this.run('readonly', s => s.getAllKeys()); },
+};
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const POSITIONS = [
+  { id: 's', name: 'Setter', n: 1 }, { id: 'h', name: 'Hitter', n: 3 }, { id: 'mb', name: 'Middle', n: 2 },
+  { id: 'l', name: 'Libero', n: 1 }];
+const STATUS = { todo: 'To ask', asked: 'Asked', yes: 'Yes', no: 'No' };
+
+const newTour = (name, from) => ({
+  id: uid(), name, date: '', o: -Date.now() / 1000 | 0,
+  positions: structuredClone(from?.positions || POSITIONS),
+  teams: (from?.teams || [1, 2, 3, 4]).map((_, i) => ({ id: uid(), name: '', k: i % 4 })),
+  entries: {}, lineup: {},
+});
+let S = null;                 // the whole plan
+const photos = {};            // person id -> {full, thumb, at, dirty}
+const ui = { tab: 'list', team: -1, filter: 'all', q: '', rank: 'all', pick: null };
+let sheets = [];              // stack of functions that return sheet HTML
+
+const T = () => S.tours.find(t => t.id === S.cur) || S.tours[0];
+const P = id => S.people[id];
+const posOf = id => T().positions.find(p => p.id === id);
+const posName = id => posOf(id)?.name || 'No position';
+const byName = (a, b) => P(a).name.localeCompare(P(b).name);
+// A team goes by its setter once it has one, unless someone typed a name.
+const teamName = t => {
+  if (t.name) return t.name; const id = (T().lineup[t.id] || {})['s:0'];
+  return 'Team ' + (id && T().entries[id] && P(id) ? P(id).name : T().teams.indexOf(t) + 1);
+};
+const autoName = t => { const keep = t.name; t.name = ''; const n = teamName(t); t.name = keep; return n; };
+const seats = () => T().positions.reduce((n, p) => n + p.n, 0) * T().teams.length;
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+
+// Older lists kept outsides and opposites apart and named teams after animals.
+function migrate(st) {
+  const h = x => x === 'oh' || x === 'op' ? 'h' : x;
+  for (const t of st.tours) {
+    const old = t.positions.filter(p => h(p.id) === 'h' && p.id !== 'h');
+    if (old.length) { t.positions[t.positions.indexOf(old[0])] = { id: 'h', name: 'Hitter', n: old.reduce((n, p) => n + p.n, 0) }; t.positions = t.positions.filter(p => p.id !== 'oh' && p.id !== 'op'); }
+    for (const e of Object.values(t.entries)) e.pos = h(e.pos);
+    for (const x of t.teams) if (/^(Crows|Cats|Owls|Eagles|Team \d+)$/.test(x.name)) x.name = '';
+  }
+  for (const p of Object.values(st.people)) { p.pos = h(p.pos); p.also = [...new Set((p.also || []).map(h))]; }
+  return st;
+}
+let saving = Promise.resolve(), last = {};
+function save() { // returns how to undo what just changed
+  const now = encode(S), d = diff(last, now), back = {};
+  for (const k in d) back[k] = last[k] ?? null;
+  last = now; Sync.push(d); store(); return back;
+}
+function store() {
+  const copy = JSON.parse(JSON.stringify(S));
+  saving = saving.then(() => DB.set('state', copy)).catch(() => toast("Couldn't save on this device"));
+}
+function load(m) { // take the plan from a set of paths
+  const cur = S?.cur, n = decode(m); if (!n.tours.length) n.tours = [newTour('Dumpster Battle')];
+  S = { v: 1, ...n, cur }; S.cur = T().id;
+}
+function redraw() {
+  if (drag) return;
+  const f = document.activeElement;
+  if (f?.id === 'peopleSearch') $('#faces').innerHTML = facesGrid(); else render();
+  if (!f?.matches?.('#sheet input, #sheet textarea')) drawSheet();
+}
+function change(fn, msg) {
+  fn(); const back = save(); render(); drawSheet();
+  if (msg) toast(msg, () => { load(apply(last, back)); save(); render(); drawSheet(); });
+}
+let toastT, undoFn;
+function toast(msg, undo) {
+  undoFn = undo;
+  $('#toast').innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-a="undo">Undo</button>' : ''}`;
+  $('#toast').classList.add('on');
+  clearTimeout(toastT); toastT = setTimeout(() => $('#toast').classList.remove('on'), undo ? 5000 : 2600);
+}
+
+/* ---------- small pieces ---------- */
+const svg = (d, s = 24, w = 2) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const I = {
+  plus: '<path d="M12 5v14M5 12h14"/>', down: '<path d="m6 9 6 6 6-6"/>',
+  list: '<path d="m3 6 1.5 1.5L7 5M3 13l1.5 1.5L7 12M3 20l1.5 1.5L7 19M11 6.500h10M11 13.500h10M11 20h10"/>',
+  court: '<path d="M3 4h18v16H3zM3 12h18M3 8.500h18M3 15.500h18"/>',
+  rank: '<path d="M5 20v-6M12 20V9M19 20V4"/>',
+  people: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6.500 7-6.500s7 2.500 7 6.500M16 4.300a4 4 0 0 1 0 7.400M18.500 15c2.200 1 3.500 3 3.500 6"/>',
+};
+function face(id) {
+  const t = photos[id]?.thumb;
+  if (t) return `<span class="av"><img src="${esc(t)}" alt=""></span>`;
+  const w = P(id).name.trim().split(/\s+/);
+  return `<span class="av" aria-hidden="true"><em>${esc(((w[0]?.[0] || '') + (w.length > 1 ? w.at(-1)[0] : '')).toUpperCase())}</em></span>`;
+}
+const niceDate = d => {
+  if (!d) return ''; const [y, m, a] = d.split('-').map(Number);
+  return new Date(y, m - 1, a).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+};
+const titleBar = btn => `<div class="bar"><button class="title" data-a="tours"><h1>${esc(T().name)}</h1>${svg(I.down, 18, 2.6)}</button>${btn}</div>`;
+
+/* ---------- list tab ---------- */
+function viewList() {
+  const t = T(), ids = Object.keys(t.entries).sort(byName), of = s => ids.filter(i => t.entries[i].status === s);
+  const n = { yes: of('yes').length, asked: of('asked').length, todo: of('todo').length, no: of('no').length };
+  const left = seats() - n.yes;
+  const strip = t.positions.map(p => {
+    const need = p.n * t.teams.length, c = s => ids.filter(i => t.entries[i].pos === p.id && t.entries[i].status === s).length;
+    const y = c('yes'), a = c('asked');
+    return `<button class="seat" data-a="jump" data-id="${esc(p.id)}" aria-label="${esc(p.name)}: ${y} of ${need} said yes, ${a} asked"><div class="dots">${Array.from({ length: need }, (_, i) => `<i class="${i < y ? 'yes' : i < y + a ? 'asked' : ''}"></i>`).join('')}</div><b>${y}/${need}</b><span>${esc(p.name)}</span></button>`;
+  }).join('');
+  let h = `<header class="top">${titleBar(`<button class="round" data-a="add" aria-label="Add people">${svg(I.plus, 24, 2.6)}</button>`)}
+    ${t.date ? `<div class="when">${niceDate(t.date)}</div>` : ''}
+    </header>${cover(n.yes, seats(), left > 0 ? plural(left, 'spot') + ' left' : left ? -left + ' too many' : 'Full house')}<div class="band">
+    <div class="seats">${strip}</div></div>`;
+  if (!ids.length) return h + `<div class="empty"><h2>Who's playing?</h2><p>Copy the list out of your shared note and paste it here. Names under a heading like “Setters” get that position.</p><button class="cta" data-a="paste">Paste a list</button><button class="cta alt" data-a="add">Add people one by one</button>${Sync.available && !Sync.code ? '<button class="cta alt" data-a="crew">Join your crew</button>' : ''}</div>`;
+  h += `<div class="filters">${[['all', 'Everyone', ids.length], ['todo', 'To ask', n.todo], ['asked', 'Waiting on', n.asked], ['yes', 'Yes', n.yes], ['no', 'No', n.no]]
+    .map(([k, l, c]) => `<button class="chip ${ui.filter === k ? 'on' : ''}" data-a="filter" data-id="${k}">${l} ${c}</button>`).join('')}</div>`;
+  const f = ui.filter, rank = { yes: 0, asked: 1, todo: 2 };
+  const groups = [...t.positions, { id: null, name: 'No position yet', n: 0 }];
+  for (const p of groups) {
+    const all = ids.filter(i => (posOf(t.entries[i].pos)?.id ?? null) === p.id);
+    const show = all.filter(i => f === 'all' ? t.entries[i].status !== 'no' : t.entries[i].status === f)
+      .sort((a, b) => rank[t.entries[a].status] - rank[t.entries[b].status] || byName(a, b));
+    if (!show.length && (f !== 'all' || !p.id)) continue;
+    const need = p.n * t.teams.length, listed = all.filter(i => t.entries[i].status !== 'no').length;
+    const gap = need - listed;
+    h += `<section class="group" id="g-${esc(p.id)}"><div class="gh"><h2>${esc(p.name)}</h2>${p.id && f === 'all' ? `<span>${gap > 0 ? `<b class="short">${gap} more to find</b>` : gap < 0 ? plural(-gap, 'extra') : 'Enough listed'}</span>` : ''}</div>${show.map(entryRow).join('')}
+      ${f === 'all' && p.id && gap > 0 ? `<button class="open" data-a="add" data-id="${esc(p.id)}"><i>${svg(I.plus, 18)}</i>Add ${/^[aeiou]/i.test(p.name) ? 'an' : 'a'} ${esc(p.name.toLowerCase())}</button>` : ''}</section>`;
+  }
+  if (f === 'all' && n.no) h += `<section class="group gone"><div class="gh"><h2>In the dumpster</h2><span>${n.no}</span></div>${of('no').map(entryRow).join('')}</section>`;
+  if (f !== 'all' && !n[f]) h += `<p class="empty note">Nobody here right now.</p>`;
+  return h + '<div class="pad"></div>';
+}
+function entryRow(id) {
+  const e = T().entries[id], also = (P(id).also || []).filter(x => x !== e.pos && posOf(x)).map(posName);
+  const sub = e.status === 'no' ? posName(e.pos) : also.length ? 'Also ' + also.join(', ').toLowerCase() : '';
+  const b = (s, l, c = '') => `<button class="btn ${c}" data-a="status" data-id="${id}" data-s="${s}" aria-label="${esc(P(id).name)}: ${l}">${l}</button>`;
+  const act = e.status === 'todo' ? b('asked', 'Mark asked') : e.status === 'asked' ? b('no', 'No') + b('yes', 'Yes')
+    : `<button class="btn ${e.status === 'yes' ? 'yes' : 'st'}" data-a="person" data-id="${id}">${STATUS[e.status]}</button>`;
+  return `<div class="row"><button class="who" data-a="person" data-id="${id}">${face(id)}<span><span class="nm">${esc(P(id).name)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span></button><div class="act">${act}</div></div>`;
+}
+
+/* ---------- teams tab ---------- */
+// Hitters are one group on the list, but on a team one is the opposite and the rest are outsides.
+const slotsOf = () => T().positions.flatMap(p => Array.from({ length: p.n }, (_, i) => p.id !== 'h' ? { key: p.id + ':' + i, pos: p, role: p.name }
+  : i && i === p.n - 1 ? { key: 'op:0', pos: p, role: 'Opposite' } : { key: 'oh:' + i, pos: p, role: 'Outside' }));
+const lineup = team => T().lineup[team.id] || {};
+function placed() {
+  const m = {}, ok = new Set(slotsOf().map(s => s.key));
+  for (const t of T().teams) for (const [k, id] of Object.entries(lineup(t))) if (ok.has(k) && T().entries[id]) m[id] = { team: t, key: k };
+  return m;
+}
+const teamPlayers = team => slotsOf().map(s => ({ ...s, id: lineup(team)[s.key] })).filter(s => s.id && T().entries[s.id]);
+const free = () => { const m = placed(); return Object.keys(T().entries).filter(i => T().entries[i].status === 'yes' && !m[i]).sort(byName); };
+// Serve-receive order with the setter in position 1: front row 4-3-2, back row 5-6-1.
+const ROTATION = ['op:0', 'mb:0', 'oh:0', 'oh:1', 'mb:1', 's:0'];
+const teamBar = () => {
+  const n = slotsOf().length, tab = (i, body, c = 'var(--link)') => `<button class="${i === ui.team ? 'on' : ''}" data-a="team" data-id="${i}" style="--t:${c}" aria-pressed="${i === ui.team}">${body}</button>`;
+  return `<header class="top">${titleBar('')}</header><div class="band"><div class="teambar">${tab(-1, svg('<path d="M4 4h6.500v6.500H4zM13.500 4H20v6.500h-6.500zM4 13.500h6.500V20H4zM13.500 13.500H20V20h-6.500z"/>', 28, 1.8) + '<span class="nm">All</span><small>teams</small>')}${T().teams.map((x, i) => tab(i, `${emblem(x.k, 28)}<span class="nm">${esc(teamName(x).replace(/^Team (?=\D)/, ''))}</span><small>${teamPlayers(x).length}/${n}</small>`, KINDS[x.k].bg)).join('')}</div></div>`;
+};
+/* every team at once: tap a person, then tap where they go */
+function viewBoard() {
+  const t = T(), rk = ranks(), all = slotsOf(), pick = t.entries[ui.pick] ? ui.pick : null; if (!pick) ui.pick = null;
+  const fits = p => pick && (t.entries[pick].pos === p || (P(pick).also || []).includes(p)), on = placed();
+  const cols = `style="grid-template-columns:repeat(${t.teams.length},minmax(76px,1fr))"`;
+  const heads = t.teams.map((x, i) => {
+    const l = teamPlayers(x), rs = l.map(s => rk[s.id]).filter(Boolean), avg = rs.length && l.length === all.length;
+    return `<button data-a="team" data-id="${i}" style="--t:${KINDS[x.k].bg}">${emblem(x.k, 22)}<span class="nm">${esc(teamName(x).replace(/^Team (?=\D)/, ''))}</span><small>${avg ? 'avg ' + (rs.reduce((a, b) => a + b, 0) / rs.length).toFixed(1) : `${l.length}/${all.length}`}</small></button>`;
+  }).join('');
+  const rows = all.map((s, i) => `${s.role !== all[i - 1]?.role ? `<h3>${esc(s.role)}</h3>` : ''}<div class="line" ${cols}>${t.teams.map(x => {
+    const id = t.entries[lineup(x)[s.key]] ? lineup(x)[s.key] : null, wait = id && t.entries[id].status !== 'yes';
+    return `<button class="spot ${id && id === pick ? 'picked' : fits(s.pos.id) ? 'fits' : ''} ${wait ? 'wait' : ''}" data-a="spot" data-t="${x.id}" data-s="${esc(s.key)}" aria-label="${esc(teamName(x))} ${esc(s.role)}: ${id ? esc(P(id).name) + (wait ? ', no yes yet' : '') : 'open'}">${id ? `${face(id)}${rk[id] ? `<u>${rk[id]}</u>` : ''}<span class="nm">${esc(P(id).name)}</span>` : `<i>${svg(I.plus, 16)}</i><span class="nm">Open</span>`}</button>`;
+  }).join('')}</div>`).join('');
+  const order = t.positions.map(p => p.id), at = i => { const k = order.indexOf(t.entries[i].pos); return k < 0 ? 99 : k; };
+  const spare = free().sort((a, b) => at(a) - at(b) || (rk[a] || 99) - (rk[b] || 99) || byName(a, b));
+  return `<header class="top">${titleBar('')}</header><div class="board"><div><div class="line heads" ${cols}>${heads}</div>${rows}</div></div>
+    <div class="tools"><button class="cta alt" data-a="fill">Fill open spots</button><button class="cta alt" data-a="teamMenu">Options</button></div>
+    <div class="pool">${pick ? `<div class="gh"><h2>Moving ${esc(P(pick).name)}</h2><span>${on[pick] ? '<button class="done" data-a="offTeam">Take off team</button>' : ''}<button class="done" data-a="drop">Cancel</button></span></div>` : `<div class="gh"><h2>Not on a team</h2><span>${spare.length ? spare.length : Object.keys(on).length ? 'Everyone is placed' : 'Nobody has said yes yet'}</span></div>`}
+    ${spare.length ? `<div class="tray">${spare.map(i => `<button class="${i === pick ? 'picked' : ''}" data-a="pickUp" data-id="${i}" aria-pressed="${i === pick}">${face(i)}<span class="nm">${rk[i] ? `<em>${rk[i]}</em> ` : ''}${esc(P(i).name.split(' ')[0])}</span><span class="sub">${esc(posName(t.entries[i].pos))}</span></button>`).join('')}</div>` : ''}</div>`;
+}
+
+/* ---------- rank tab ---------- */
+const byRank = (a, b) => (T().entries[a].r ?? Infinity) - (T().entries[b].r ?? Infinity) || byName(a, b);
+const coming = pos => Object.keys(T().entries).filter(i => T().entries[i].status === 'yes' && (!pos || pos === 'all' || T().entries[i].pos === pos)).sort((a, b) => byRank(a, b) || 0);
+const ranks = () => Object.fromEntries(coming().filter(i => T().entries[i].r != null).map((i, k) => [i, k + 1]));
+function viewRank() {
+  const t = T(); if (ui.rank !== 'all' && !posOf(ui.rank)) ui.rank = 'all';
+  const ids = coming(ui.rank), done = ids.filter(i => t.entries[i].r != null).length;
+  const h = `<header class="top">${titleBar('')}</header><div class="filters">${[{ id: 'all', name: 'Everyone' }, ...t.positions].map(p => `<button class="chip ${ui.rank === p.id ? 'on' : ''}" data-a="rankBy" data-id="${esc(p.id)}">${esc(p.name)}${p.id === 'all' ? '' : 's'}</button>`).join('')}</div>`;
+  if (!ids.length) return h + `<div class="empty"><h2>No one to rank yet</h2><p>People show up here once they say yes.</p></div>`;
+  return h + `<section class="group"><p class="note" style="padding-bottom:6px">${done < ids.length ? 'Tap people from strongest to weakest. ' : ''}Drag the handle to change the order.</p><div id="ranks">${ids.map((i, k) => {
+    const ok = t.entries[i].r != null, body = `<b class="no">${ok ? k + 1 : '–'}</b>${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc(posName(t.entries[i].pos))}</span></span>`;
+    return `<div class="row rk ${ok ? '' : 'todo'}" data-id="${i}">${ok ? `<div class="who">${body}</div>` : `<button class="who" data-a="rankNext" data-id="${i}" aria-label="Rank ${esc(P(i).name)} next">${body}</button>`}<button class="handle" aria-label="Move ${esc(P(i).name)}. Use the up and down arrow keys.">${svg('<path d="M5 9h14M5 15h14"/>', 24, 1.8)}</button></div>`;
+  }).join('')}</div>${done ? '<button class="text" data-a="clearRanks">Clear this ranking</button>' : ''}</section><div class="pad"></div>`;
+}
+function moveRank(ids, from, to) {
+  const E = T().entries, l = [...ids], id = l.splice(from, 1)[0]; l.splice(to, 0, id);
+  for (let i = 0; i < to; i++) if (E[l[i]].r == null) E[l[i]].r = (i ? E[l[i - 1]].r : 0) + 1000;
+  const a = to ? E[l[to - 1]].r : null, b = l[to + 1] ? E[l[to + 1]].r ?? null : null;
+  const v = E[id].r = b == null ? (a ?? 0) + 1000 : a == null ? b - 1000 : (a + b) / 2;
+  if ((a != null && v <= a) || (b != null && v >= b)) l.filter(i => E[i].r != null).forEach((i, k) => { E[i].r = (k + 1) * 1000; });
+}
+let drag = null;
+function dragTo(y) {
+  const d = drag, m = $('#main'); d.y = y;
+  const dy = y - d.y0 + m.scrollTop - d.s0, to = d.to = Math.max(0, Math.min(d.rows.length - 1, d.from + Math.round(dy / d.h)));
+  d.rows.forEach((r, i) => { r.style.transform = i === d.from ? `translateY(${dy}px)` : i > d.from && i <= to ? `translateY(${-d.h}px)` : i < d.from && i >= to ? `translateY(${d.h}px)` : ''; });
+}
+document.addEventListener('pointerdown', e => {
+  const h = e.target.closest('.handle'); if (!h || drag) return;
+  const rows = [...$('#ranks').children], row = h.closest('.rk');
+  drag = { rows, from: rows.indexOf(row), to: rows.indexOf(row), h: row.offsetHeight, y0: e.clientY, y: e.clientY, s0: $('#main').scrollTop, id: e.pointerId };
+  h.setPointerCapture(e.pointerId); row.classList.add('lift');
+  drag.timer = setInterval(() => { const m = $('#main'), b = m.getBoundingClientRect(), v = drag.y < b.top + 70 ? -9 : drag.y > b.bottom - 70 ? 9 : 0; if (v) { m.scrollTop += v; dragTo(drag.y); } }, 16);
+});
+document.addEventListener('pointermove', e => { if (drag?.id === e.pointerId) dragTo(e.clientY); });
+for (const n of ['pointerup', 'pointercancel']) document.addEventListener(n, e => {
+  if (drag?.id !== e.pointerId) return; const d = drag; drag = null; clearInterval(d.timer);
+  const ids = d.rows.map(r => r.dataset.id).filter(i => T().entries[i]);
+  if (n === 'pointerup' && d.to !== d.from && ids.length === d.rows.length) change(() => moveRank(ids, d.from, d.to)); else redraw();
+});
+
+function viewTeams() {
+  const t = T(); ui.team = Math.min(ui.team, t.teams.length - 1); if (ui.team < 0) return viewBoard();
+  const team = t.teams[ui.team], all = slotsOf(), keys = all.map(s => s.key), who = lineup(team);
+  const std = ROTATION.every(k => keys.includes(k));
+  const on = std ? ROTATION.map(k => all.find(s => s.key === k)) : all.slice(0, 6);
+  const off = all.filter(s => !on.includes(s));
+  const slot = s => {
+    const id = t.entries[who[s.key]] ? who[s.key] : null, wait = id && t.entries[id].status !== 'yes';
+    return `<button class="slot" data-a="slot" data-id="${esc(s.key)}">${id ? face(id) : `<span class="hole">${svg(I.plus, 22, 2.4)}</span>`}<b>${id ? esc(P(id).name) : 'Open'}</b><small>${esc(s.role)}${wait ? ', no yes yet' : ''}</small></button>`;
+  };
+  const spare = free(), on7 = teamPlayers(team), got = on7.length, ready = got === all.length && on7.every(x => t.entries[x.id].status === 'yes');
+  return teamBar() + `<div class="floor" style="--t:${KINDS[team.k].bg}"><div class="net"></div><div class="court">${on.map(slot).join('')}</div><div class="side"><span class="mark">${emblem(team.k, 40)}</span>${off.map(slot).join('')}<span class="mark">${ready ? `<span class="ready">${svg('<path d="m5 12.500 4.500 4.500L19 7.500"/>', 17, 2.6)}Ready</span>` : ''}</span></div></div>
+    <div class="tools"><button class="cta yel" data-a="export" ${got ? '' : 'disabled'}>Share team photos</button><button class="cta alt" data-a="teamMenu">Team options</button></div>
+    <section class="group"><div class="gh"><h2>Not on a team</h2><span>${spare.length || ''}</span></div>${spare.length ? `<div class="tray">${spare.map(i => `<button data-a="place" data-id="${i}">${face(i)}<span class="nm">${esc(P(i).name.split(' ')[0])}</span><span class="sub">${esc(posName(t.entries[i].pos))}</span></button>`).join('')}</div>` : `<p class="note">${Object.values(t.entries).some(e => e.status === 'yes') ? 'Everyone who said yes has a team.' : 'People show up here once they say yes.'}</p>`}</section><div class="pad"></div>`;
+}
+function assign(id, team, key) {
+  const L = T().lineup, from = placed()[id], here = (L[team.id] ||= {}), out = here[key];
+  if (from) { if (out && out !== id) L[from.team.id][from.key] = out; else delete L[from.team.id][from.key]; }
+  here[key] = id;
+}
+function unassign(id, t = T()) { for (const l of Object.values(t.lineup)) for (const k in l) if (l[k] === id) delete l[k]; }
+function fillTeams() {
+  const rk = ranks(), use = Object.keys(rk).length > 0, worst = coming().length + 1, rate = i => worst - (rk[i] || worst);
+  const pool = use ? free().sort((a, b) => (rk[a] || 99) - (rk[b] || 99)) : free().sort(() => Math.random() - .5);
+  const total = t => teamPlayers(t).reduce((n, s) => n + rate(s.id), 0);
+  // main position first, then people who can also play it; the next best player goes to the weakest team
+  for (const match of [(i, p) => T().entries[i].pos === p, (i, p) => (P(i).also || []).includes(p)])
+    for (const p of T().positions) for (const id of [...pool]) {
+      if (!match(id, p.id)) continue;
+      const open = T().teams.map(t => ({ t, s: slotsOf().find(s => s.pos.id === p.id && !T().entries[lineup(t)[s.key]]) })).filter(o => o.s);
+      const left = t => slotsOf().filter(s => s.pos.id === p.id && !T().entries[lineup(t)[s.key]]).length;
+      if (!open.length) break;
+      const o = open.sort((a, b) => left(b.t) - left(a.t) || total(a.t) - total(b.t))[0];
+      assign(id, o.t, o.s.key); pool.splice(pool.indexOf(id), 1);
+    }
+}
+const teamText = t => teamName(t) + '\n' + teamPlayers(t).map(s => `${s.role}: ${P(s.id).name}`).join('\n');
+
+/* ---------- people tab ---------- */
+function viewPeople() {
+  return `<header class="top"><div class="bar"><h1 class="title" >People</h1><button class="round" data-a="newPerson" aria-label="New person">${svg(I.plus, 24, 2.6)}</button></div>
+    <input class="search" id="peopleSearch" type="search" placeholder="Search" aria-label="Search people" value="${esc(ui.q)}"></header><div id="faces">${facesGrid()}</div>`;
+}
+function facesGrid() {
+  const all = Object.keys(S.people).sort(byName), ids = all.filter(i => P(i).name.toLowerCase().includes(ui.q.toLowerCase()));
+  const miss = all.filter(i => !photos[i]).length;
+  if (!all.length) return `<div class="empty"><h2>Everyone you've played with</h2><p>Names and photos stay here between tournaments, so you only add someone once.</p><button class="cta" data-a="newPerson">Add someone</button></div>`;
+  return `${miss && !ui.q ? `<p class="note" style="padding:14px 18px 0">${miss} of ${all.length} still ${miss === 1 ? 'needs' : 'need'} a photo.</p>` : ''}<div class="faces">${ids.map(i => `<button data-a="person" data-id="${i}">${face(i)}<span class="nm">${esc(P(i).name)}</span><span class="sub">${esc(posOf(P(i).pos)?.name || '')}</span></button>`).join('')}</div>${ids.length ? '' : '<p class="empty note">No one by that name.</p>'}`;
+}
+
+function render() {
+  const keep = ['.seats', '.filters', '.tray', '.board', '.teambar'].map(q => [q, $(q)?.scrollLeft]);
+  $('#main').innerHTML = { list: viewList, rank: viewRank, teams: viewTeams, people: viewPeople }[ui.tab]();
+  $('#tabs').innerHTML = [['list', 'List', I.list], ['rank', 'Rank', I.rank], ['teams', 'Teams', I.court], ['people', 'People', I.people]]
+    .map(([k, l, i]) => `<button data-a="tab" data-id="${k}" class="${ui.tab === k ? 'on' : ''}" ${ui.tab === k ? 'aria-current="page"' : ''}>${svg(i, 24, 1.9)}${l}</button>`).join('');
+  for (const [q, x] of keep) if (x && $(q)) $(q).scrollLeft = x;
+  const c = $('.court');
+  if (c && c.children[3]) { // the 3 metre line, halfway between the rows
+    const l = document.createElement('i'); l.className = 'attack';
+    l.style.top = (c.children[2].offsetTop + Math.max(...[0, 1, 2].map(i => c.children[i].offsetHeight)) + 9) + 'px'; c.append(l);
+  }
+}
+
+/* ---------- sheets ---------- */
+const head = (t, done = sheets.length > 1 ? 'Back' : 'Done') => `<div class="sh"><h2>${esc(t)}</h2><button class="done" data-a="close">${done}</button></div>`;
+let lastFocus;
+function openSheet(fn) {
+  if (!sheets.length) lastFocus = document.activeElement;
+  sheets.push(fn); drawSheet(); $('#sheetBody').scrollTop = 0;
+  document.body.classList.add('sheeton'); $('#sheet').style.transform = ''; $('#sheet').focus({ preventScroll: true });
+}
+function closeSheet(all) {
+  document.activeElement?.blur?.();
+  sheets = all ? [] : sheets.slice(0, -1);
+  if (sheets.length) drawSheet(); else { document.body.classList.remove('sheeton'); $('#sheet').style.transform = ''; lastFocus?.focus?.({ preventScroll: true }); }
+}
+function drawSheet() { if (sheets.length) $('#sheetBody').innerHTML = sheets.at(-1)(); }
+const chips = (a, id, on) => `<div class="wrap">${T().positions.map(p => `<button class="chip ${on(p.id) ? 'on' : ''}" aria-pressed="${!!on(p.id)}" data-a="${a}" data-id="${id}" data-s="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`;
+
+const personSheet = id => () => {
+  const p = P(id); if (!p) return head('Removed');
+  const e = T().entries[id];
+  return head(e ? T().name : 'Person') + `<div class="face"><button data-a="photo" data-id="${id}" aria-label="Choose photo">${face(id)}</button><div><button class="text" data-a="photo" data-id="${id}">${photos[id] ? 'Change photo' : 'Add a photo'}</button>${photos[id] ? `<br><button class="text" data-a="recrop" data-id="${id}">Adjust crop</button>` : ''}</div></div>
+    <label class="lab" for="pname">Name</label><input id="pname" data-f="name" data-id="${id}" value="${esc(p.name)}" autocomplete="off" autocapitalize="words">
+    ${e ? `<span class="lab">Coming?</span><div class="seg">${Object.entries(STATUS).map(([k, l]) => `<button class="${e.status === k ? 'on' : ''}" aria-pressed="${e.status === k}" data-a="status" data-id="${id}" data-s="${k}">${l}</button>`).join('')}</div>` : ''}
+    <span class="lab">${e ? 'Playing' : 'Main position'}</span>${chips('pos', id, x => (e ? e.pos : p.pos) === x)}
+    <span class="lab">Can also play</span>${chips('also', id, x => (p.also || []).includes(x))}
+    <div style="margin-top:20px">${e ? `<button class="text red" data-a="unlist" data-id="${id}">Take off this list</button>` : `<button class="cta" data-a="enlist" data-id="${id}">Add to ${esc(T().name)}</button><button class="text red" style="margin-top:8px" data-a="delPerson" data-id="${id}">Delete person</button>`}</div>`;
+};
+
+let add = { q: '', pos: null };
+const addSheet = () => head(add.pos ? 'Add ' + posName(add.pos).toLowerCase() + 's' : 'Add people') +
+  `<input id="addName" data-f="addq" placeholder="Name" aria-label="Name" value="${esc(add.q)}" autocomplete="off" autocapitalize="words" enterkeyhint="done">
+  <span class="lab">Position</span><div id="addPos">${addPos()}</div><div id="addList">${addList()}</div>`;
+const addPos = () => chips('addPos', '', x => add.pos === x);
+function addList() {
+  const q = add.q.trim().toLowerCase(), t = T();
+  const ids = Object.keys(S.people).filter(i => !t.entries[i] && P(i).name.toLowerCase().includes(q) && (q || !add.pos || P(i).pos === add.pos || !P(i).pos || (P(i).also || []).includes(add.pos))).sort(byName);
+  const exact = Object.keys(S.people).find(i => P(i).name.toLowerCase() === q);
+  return `${q && !exact ? `<button class="cta" style="margin-top:16px" data-a="addNew">Add “${esc(add.q.trim())}”</button>` : ''}${q && exact && t.entries[exact] ? `<p class="note" style="margin-top:14px">${esc(P(exact).name)} is already on the list.</p>` : ''}
+    ${ids.length ? `<span class="lab">People you've added before</span>${ids.map(i => `<button class="row" data-a="addOld" data-id="${i}">${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc(posOf(P(i).pos)?.name || '')}</span></span><span class="btn link" style="line-height:36px">Add</span></button>`).join('')}` : ''}
+    ${q ? '' : `<button class="text" style="margin-top:14px" data-a="paste">Paste a whole list</button>`}`;
+}
+function enlist(id, pos, status = 'todo') { const p = P(id); if (pos && !p.pos) p.pos = pos; T().entries[id] ||= { pos: pos || p.pos || null, status }; }
+function person(name, pos) {
+  const n = name.trim(), old = Object.keys(S.people).find(i => P(i).name.toLowerCase() === n.toLowerCase());
+  if (old) return old; const id = uid(); S.people[id] = { id, name: n, pos: pos || null, also: [] }; return id;
+}
+
+/* paste from the shared note */
+let pasted = '';
+const ALIAS = { s: ['set'], h: ['h', 'hit', 'pin', 'oh', 'outside', 'outside hitter', 'left', 'left side', 'op', 'opp', 'oppo', 'opposite', 'opposite hitter', 'rs', 'right side', 'right', 'outsides and opposites', 'outside opposite', 'outsides opposite', 'oh opp'], mb: ['m', 'mb', 'mid', 'middle blocker', 'middle hitter'], l: ['lib', 'ds', 'defensive specialist'] };
+function findPos(s) {
+  const w = s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim(), one = w.replace(/s$/, '');
+  if (!w) return null;
+  return T().positions.find(p => { const all = [p.name.toLowerCase(), p.id, ...(ALIAS[p.id] || [])]; return all.includes(w) || all.includes(one); })?.id || null;
+}
+function parseList(text) {
+  const out = []; let pos = null;
+  // "Setters: Ann, Bo" becomes one line per name, so each keeps its own answer
+  const lines = text.split(/\r?\n/).flatMap(l => {
+    if (!l.includes(',')) return [l];
+    const m = l.match(/^([^:,]+:)(.*)$/), names = (m ? m[2] : l).split(',');
+    if (!m && names.length === 2 && findPos(names[1])) return [`${names[0]} (${names[1].trim()})`];
+    return m ? [m[1], ...names] : names;
+  });
+  for (let line of lines) {
+    let status = /[✅✔✓☑]|\[x\]|\b(yes|in|confirmed)\b\s*\)?$/iu.test(line) ? 'yes' : /[❌✗✘🚫]|\b(no|out)\b\s*\)?$/iu.test(line) ? 'no' : /\?\s*$|\b(asked|maybe|waiting|invited)\b\s*\)?$/i.test(line) ? 'asked' : 'todo';
+    line = line.replace(/\[[ x]?\]/gi, '').replace(/[^\p{L}\p{N}\s'’.,:()\/&-]/gu, '').replace(/^\s*(\d+\s*[.)]|[-*.•])?\s*/, '').trim();
+    if (status !== 'todo') line = line.replace(/[\s(,:-]*\b(yes|no|in|out|confirmed|asked|maybe|waiting|invited)\b\s*\)?$/i, '');
+    line = line.trim(); if (!line) continue;
+    const bare = line.replace(/\(?\s*\d+\s*(\/\s*\d+)?\s*\)?\s*:?$/, '').replace(/:$/, '');
+    if (findPos(bare)) { pos = findPos(bare); continue; }
+    const m = line.match(/^([^:]+):\s*(.*)$/); let names = line, here = pos;
+    if (m) { const h = findPos(m[1]); if (h) { pos = here = h; names = m[2]; } else if (!m[2]) { pos = null; continue; } else if (findPos(m[2])) { names = m[1]; here = findPos(m[2]); } }
+    for (let n of names.split(',')) {
+      n = n.trim(); let p = here;
+      const tail = n.match(/^(.+?)\s*(?:\(([^)]*)\)|\s[-–]\s*(.+))$/);
+      if (tail) { const f = findPos((tail[2] || tail[3]).split('/')[0]); if (f) { p = f; n = tail[1].trim(); } }
+      if (/\p{L}/u.test(n) && !out.some(o => o.name.toLowerCase() === n.toLowerCase())) out.push({ name: n, pos: p, status });
+    }
+  }
+  return out;
+}
+const pasteSheet = () => head('Paste a list') + `<textarea id="pasteText" data-f="paste" rows="8" aria-label="List" placeholder="Setters&#10;Name&#10;Name&#10;&#10;Middles&#10;Name ✅">${esc(pasted)}</textarea><div id="pasteOut">${pasteOut()}</div>`;
+function pasteOut() {
+  const l = parseList(pasted);
+  if (!l.length) return `<p class="note" style="margin-top:12px">Put each name on its own line under its position. A ✅ or ❌ next to a name counts as their answer.</p>`;
+  return `<button class="cta" style="margin:14px 0" data-a="doPaste">Add ${l.length === 1 ? '1 person' : l.length + ' people'}</button>` +
+    [...T().positions.map(p => p.id), null].map(p => { const g = l.filter(x => x.pos === p); return g.length ? `<span class="lab">${p ? esc(posName(p)) : 'No position yet'}, ${g.length}</span><p>${g.map(x => esc(x.name) + (x.status === 'todo' ? '' : ` (${STATUS[x.status].toLowerCase()})`)).join(', ')}</p>` : ''; }).join('');
+}
+
+/* teams */
+const slotSheet = (teamId, key) => () => {
+  const t = T(), team = t.teams.find(x => x.id === teamId), s = slotsOf().find(x => x.key === key); if (!team || !s) return head('Gone');
+  const now = t.entries[lineup(team)[key]] ? lineup(team)[key] : null, m = placed(), pid = s.pos.id;
+  const rk = ranks(), score = i => (t.entries[i].pos === pid ? 0 : (P(i).also || []).includes(pid) ? 2 : 4) + (m[i] ? 1 : 0) + (t.entries[i].status === 'yes' ? 0 : 8);
+  const ids = Object.keys(t.entries).filter(i => t.entries[i].status !== 'no' && i !== now).sort((a, b) => score(a) - score(b) || (rk[a] || 99) - (rk[b] || 99) || byName(a, b));
+  return head(`${s.role}, ${teamName(team)}`) + (now ? `<div class="row"><span class="who">${face(now)}<span class="nm">${esc(P(now).name)}</span></span><button class="btn" data-a="clearSlot" data-id="${now}">Take off</button></div><span class="lab">Swap with</span>` : '') +
+    (ids.length ? ids.map(i => `<button class="row" data-a="assign" data-id="${i}" data-t="${teamId}" data-s="${esc(key)}">${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc([posName(t.entries[i].pos), rk[i] ? 'ranked ' + rk[i] : '', t.entries[i].status === 'yes' ? '' : "hasn't said yes"].filter(Boolean).join(', '))}</span></span><span class="note">${m[i] ? esc(teamName(m[i].team)) : ''}</span></button>`).join('') : '<p class="note">Add people on the List tab first.</p>');
+};
+const placeSheet = id => () => {
+  const t = T(), e = t.entries[id], all = slotsOf(), fits = p => e.pos === p || (P(id).also || []).includes(p);
+  const open = t.teams.flatMap(x => all.filter(s => !t.entries[lineup(x)[s.key]]).map(s => ({ x, s }))).sort((a, b) => fits(b.s.pos.id) - fits(a.s.pos.id));
+  const seen = new Set(), rows = open.filter(o => { const k = o.x.id + o.s.role; return !seen.has(k) && seen.add(k); });
+  return head('Place ' + P(id).name) + (rows.length ? rows.map(o => `<button class="row" data-a="assign" data-id="${id}" data-t="${o.x.id}" data-s="${esc(o.s.key)}"><span style="flex:1">${esc(teamName(o.x))}</span><span class="note">${esc(o.s.role)}</span></button>`).join('') : '<p class="note">Every spot is taken. Tap someone on the court to swap them.</p>');
+};
+const teamMenu = () => {
+  const t = T().teams[ui.team];
+  return head(t ? 'Team options' : 'All teams') + (t ? `<label class="lab" for="tname">Team name</label><input id="tname" data-f="team" data-id="${t.id}" value="${esc(t.name)}" placeholder="${esc(autoName(t))}" autocomplete="off"><p class="note" style="margin-top:7px">Leave it blank to use the setter's name.</p>
+  <span class="lab">Animal</span><div class="kinds">${KINDS.map((k, i) => `<button class="${t.k === i ? 'on' : ''}" style="--t:${k.bg}" data-a="kind" data-id="${i}" aria-label="${k.name}" aria-pressed="${t.k === i}">${emblem(i, 36)}</button>`).join('')}</div>` : '') + `
+  <div style="margin-top:18px"><button class="cta" data-a="fill">Fill open spots</button><p class="note" style="margin:8px 0 14px">Spreads people out by rank so the teams come out even. Without a ranking, it's random.</p><button class="cta alt" data-a="shareTeams">Send all teams as text</button><button class="cta alt" data-a="clearTeams">Clear all teams</button></div>`;
+};
+
+/* export a team's photos */
+let ex = null;
+function toFile(dataUrl, name) {
+  const bin = atob(dataUrl.split(',')[1]), b = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+  return new File([b], name.replace(/[\\/:*?"<>|]/g, '') + '.jpg', { type: 'image/jpeg' });
+}
+const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+async function labelled(src, name, pos) {
+  const im = await loadImg(src), w = im.naturalWidth, h = im.naturalHeight, b = Math.round(w * .17), c = document.createElement('canvas');
+  c.width = w; c.height = h + b; const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, w, h + b); x.drawImage(im, 0, 0);
+  x.fillStyle = '#10162a'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.font = `700 ${Math.round(b * .5)}px sans-serif`; x.fillText(`${name}, ${pos}`, w / 2, h + b / 2, w * .92);
+  return c.toDataURL('image/jpeg', .9);
+}
+async function prepExport(team, labels) {
+  const all = teamPlayers(team), me = ex = { team, labels, all, have: all.filter(s => photos[s.id]), files: null, urls: [], manual: false };
+  drawSheet();
+  try {
+    const urls = await Promise.all(me.have.map(s => labels ? labelled(photos[s.id].full, P(s.id).name, s.role) : photos[s.id].full));
+    if (ex !== me) return;
+    me.urls = urls; me.files = urls.map((u, i) => toFile(u, `${i + 1} ${P(me.have[i].id).name} - ${me.have[i].role}`));
+  } catch { toast("One of the photos wouldn't open"); }
+  drawSheet();
+}
+const exportSheet = () => {
+  const miss = ex.all.filter(s => !photos[s.id]), n = ex.have.length;
+  if (ex.manual) return head(teamName(ex.team)) + `<p class="note" style="margin-bottom:12px">This browser can't share photos in one go. Press and hold each one to save it.</p><div class="pics large">${ex.urls.map(u => `<img src="${esc(u)}" alt="">`).join('')}</div>`;
+  return head(teamName(ex.team) + ' photos') + `<div class="pics">${ex.all.map(s => photos[s.id] ? `<img src="${esc(photos[s.id].full)}" alt="${esc(P(s.id).name)}">` : `<div>${esc(P(s.id).name)}<br>No photo</div>`).join('')}</div>
+    ${miss.length ? `<p class="note" style="margin-bottom:12px">Still missing: ${esc(miss.map(s => P(s.id).name).join(', '))}.</p>` : ''}
+    <div class="row"><span style="flex:1">Write names under photos<span class="sub">Tells ChatGPT who is who</span></span><button class="sw" role="switch" aria-checked="${ex.labels}" aria-label="Write names under photos" data-a="labels"></button></div>
+    <button class="cta" style="margin-top:14px" data-a="sharePhotos" ${n && ex.files ? '' : 'disabled'}>${n ? 'Share ' + plural(n, 'photo') : 'No photos yet'}</button><button class="cta alt" data-a="copyLineup">Copy names and positions</button>`;
+};
+async function copy(text) { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast("Couldn't copy here"); } }
+async function shareText(text) {
+  if (!navigator.share) return copy(text);
+  try { await navigator.share({ text }); } catch (e) { if (e.name !== 'AbortError') copy(text); }
+}
+function offerFile(file) { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+
+/* tournaments */
+const toursSheet = () => head('Tournaments') + S.tours.map(t => { const y = Object.values(t.entries).filter(e => e.status === 'yes').length; return `<div class="row"><button class="who" data-a="pick" data-id="${t.id}"><span><span class="nm" style="${t.id === T().id ? 'font-weight:700' : ''}">${esc(t.name)}</span><span class="sub">${esc([niceDate(t.date), y + ' said yes'].filter(Boolean).join(', '))}</span></span></button><button class="btn" data-a="editTour" data-id="${t.id}">Edit</button></div>`; }).join('') +
+  `<div style="margin-top:16px"><button class="cta" data-a="newTour" data-s="same">New one, same people</button><button class="cta alt" data-a="newTour">New one, empty list</button></div>
+  <span class="lab">Appearance</span><div class="seg">${[['auto', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button class="${theme === k ? 'on' : ''}" aria-pressed="${theme === k}" data-a="theme" data-id="${k}">${l}</button>`).join('')}</div>
+  <span class="lab">Your crew</span>${Sync.available ? `<p class="note">${Sync.code ? crewLine() : 'Only on this phone right now.'}</p><button class="text" data-a="crew">${Sync.code ? 'Invite or leave' : 'Share with your crew'}</button>` : '<p class="note">Sharing between phones isn\'t set up yet, so everything stays on this phone.</p>'}
+  <span class="lab">Backup</span><button class="text" data-a="backup">Save a backup</button><br><button class="text" data-a="restore">Open a backup</button>`;
+const crewLine = () => ({ ok: 'Shared with your crew. Everything is up to date.', waiting: "Can't reach the crew right now. Your changes will send when you're back online.", missing: "This crew's list can't be found.", off: 'Connecting…' })[Sync.state];
+let joinText = '';
+const crewSheet = () => Sync.code ? head('Your crew') + `<p style="margin-bottom:16px">${crewLine()}</p><button class="cta" data-a="invite">Send an invite</button><p class="note" style="margin:10px 0 18px">Anyone with the invite can see and change everything, so only send it to the people planning.</p><button class="text red" data-a="leave">Leave the crew on this phone</button>`
+  : head('Your crew') + `<label class="lab" for="joinCode" style="margin-top:4px">Got an invite? Paste it here</label><input id="joinCode" data-f="join" value="${esc(joinText)}" autocomplete="off" autocapitalize="none" placeholder="Invite code"><button class="cta" style="margin-top:12px" data-a="join">Join</button>
+  <p class="note" style="margin-top:8px">Joining replaces what's on this phone with the crew's list.</p>
+  <span class="lab" style="margin-top:28px">First one here?</span><button class="cta alt" data-a="startCrew">Start a crew with my list</button>`;
+const editTour = () => {
+  const t = T(), per = t.positions.reduce((n, p) => n + p.n, 0);
+  const step = (a, id, v, l) => `<div class="step"><button data-a="${a}" data-id="${esc(id)}" data-s="-1" aria-label="Fewer ${esc(l)}">−</button><output>${v}</output><button data-a="${a}" data-id="${esc(id)}" data-s="1" aria-label="More ${esc(l)}">+</button></div>`;
+  return head('Edit tournament') + `<label class="lab" for="toname">Name</label><input id="toname" data-f="tour" value="${esc(t.name)}" autocomplete="off">
+    <label class="lab" for="todate">Date</label><input id="todate" type="date" data-f="date" value="${esc(t.date)}">
+    <div class="row" style="margin-top:12px"><span style="flex:1">Teams</span>${step('teams', '', t.teams.length, 'teams')}</div>
+    <span class="lab">Players per team, by position</span>${t.positions.map(p => `<div class="row"><button class="who" data-a="editPos" data-id="${esc(p.id)}"><span class="nm">${esc(p.name)}</span></button>${step('need', p.id, p.n, p.name)}</div>${p.id === 'h' ? '<p class="note" style="margin:8px 0">On a team, one hitter is the opposite and the rest are outsides.</p>' : ''}`).join('')}
+    <button class="text" data-a="addPosition">Add a position</button>
+    <p class="note" style="margin-top:6px">${per} per team, ${per * t.teams.length} people in total.</p>
+    ${S.tours.length > 1 ? '<button class="text red" style="margin-top:14px" data-a="delTour">Delete this tournament</button>' : ''}`;
+};
+const posSheet = id => () => { const p = posOf(id); return p ? head('Position') + `<label class="lab" for="posname">Name</label><input id="posname" data-f="posname" data-id="${esc(id)}" value="${esc(p.name)}" autocomplete="off" autocapitalize="words"><button class="text red" style="margin-top:14px" data-a="delPos" data-id="${esc(id)}">Remove this position</button>` : head('Removed'); };
+
+/* ---------- photo picking and cropping ---------- */
+let photoFor, crop;
+async function takePhoto(file) {
+  let url;
+  try {
+    url = URL.createObjectURL(file); const im = await loadImg(url);
+    const k = Math.min(1, 1500 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
+    await startCrop(photoFor, c.toDataURL('image/jpeg', .88));
+  } catch { toast("That photo wouldn't open"); } finally { if (url) URL.revokeObjectURL(url); }
+}
+async function startCrop(id, full) {
+  const im = await loadImg(full), w = im.naturalWidth, h = im.naturalHeight, z = Math.min(w, h);
+  crop = { id, full, im, w, h, zoom: 1, cx: w / 2, cy: h > w ? z / 2 + (h - z) * .25 : h / 2 };
+  openSheet(cropSheet); placeCrop();
+}
+const cropSheet = () => head('Center the face', 'Cancel') + `<div class="crop" id="crop"><img src="${esc(crop.full)}" alt=""></div><input type="range" id="zoom" data-f="zoom" min="1" max="5" step="0.01" value="${crop.zoom}" aria-label="Zoom"><p class="note" style="margin:10px 0 16px">This is only for the small picture. The whole photo is kept for sharing.</p><button class="cta" data-a="saveCrop">Save photo</button>`;
+function placeCrop() {
+  const el = $('#crop'); if (!el) return; const c = crop, side = Math.min(c.w, c.h) / c.zoom, r = side / 2;
+  c.cx = Math.max(r, Math.min(c.w - r, c.cx)); c.cy = Math.max(r, Math.min(c.h - r, c.cy));
+  const k = c.k = el.clientWidth / side;
+  el.firstElementChild.style.transform = `translate(${-(c.cx - r) * k}px,${-(c.cy - r) * k}px) scale(${k})`;
+}
+const fingers = new Map();
+document.addEventListener('pointerdown', e => { if (e.target.closest('#crop')) { fingers.set(e.pointerId, e); $('#crop').setPointerCapture(e.pointerId); } });
+document.addEventListener('pointermove', e => {
+  const old = fingers.get(e.pointerId); if (!old || !$('#crop')) return;
+  const dist = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); };
+  const before = fingers.size === 2 ? dist() : 0; fingers.set(e.pointerId, e);
+  crop.cx -= (e.clientX - old.clientX) / crop.k / fingers.size; crop.cy -= (e.clientY - old.clientY) / crop.k / fingers.size;
+  if (before) { crop.zoom = Math.max(1, Math.min(5, crop.zoom * dist() / before)); $('#zoom').value = crop.zoom; }
+  placeCrop();
+});
+for (const n of ['pointerup', 'pointercancel']) document.addEventListener(n, e => fingers.delete(e.pointerId));
+
+/* ---------- actions ---------- */
+const A = {
+  undo() { $('#toast').classList.remove('on'); undoFn?.(); },
+  tab(d) { ui.tab = d.id; ui.pick = null; render(); $('#main').scrollTop = 0; },
+  jump(d) { if (ui.filter !== 'all') { ui.filter = 'all'; render(); } document.getElementById('g-' + d.id)?.scrollIntoView({ behavior: 'auto' }); },
+  filter(d) { ui.filter = d.id; render(); },
+  close() { closeSheet(); },
+  status(d) {
+    const e = T().entries[d.id], on = placed()[d.id];
+    const msg = d.s === 'no' ? `${P(d.id).name} is out${on ? ` and off ${teamName(on.team)}` : ''}` : sheets.length ? '' : `${P(d.id).name}: ${STATUS[d.s].toLowerCase()}`;
+    change(() => { e.status = d.s; if (d.s === 'no') unassign(d.id); }, msg);
+  },
+  person(d) { openSheet(personSheet(d.id)); },
+  newPerson() { const id = uid(); change(() => { S.people[id] = { id, name: 'New person', pos: null, also: [] }; }); openSheet(personSheet(id)); $('#pname').value = ''; $('#pname').placeholder = 'Name'; $('#pname').focus(); },
+  pos(d) { change(() => { const e = T().entries[d.id], p = P(d.id); if (e) { e.pos = d.s; p.pos ||= d.s; } else p.pos = d.s; }); },
+  also(d) { change(() => { const p = P(d.id), a = p.also || []; p.also = a.includes(d.s) ? a.filter(x => x !== d.s) : [...a, d.s]; }); },
+  unlist(d) { closeSheet(); change(() => { unassign(d.id); delete T().entries[d.id]; }, `${P(d.id).name} is off the list`); },
+  enlist(d) { change(() => enlist(d.id)); toast(`${P(d.id).name} is on the list`); },
+  delPerson(d) { closeSheet(); if (Sync.code) setTimeout(() => { if (!P(d.id)) Sync.req('/photos/' + d.id, 'DELETE').catch(() => {}); }, 6000); change(() => { for (const t of S.tours) { unassign(d.id, t); delete t.entries[d.id]; } delete S.people[d.id]; }, `${P(d.id).name} deleted`); },
+  add(d) { add = { q: '', pos: d.id || null }; openSheet(addSheet); },
+  addPos(d) { add.pos = add.pos === d.s ? null : d.s; $('#addPos').innerHTML = addPos(); $('#addList').innerHTML = addList(); },
+  addNew() { const n = add.q.trim(); if (!n) return; const id = person(n, add.pos); if (T().entries[id]) return; add.q = ''; change(() => enlist(id, add.pos)); toast(n + ' added'); $('#addName').focus(); },
+  addOld(d) { add.q = ''; change(() => enlist(d.id, add.pos)); toast(P(d.id).name + ' added'); },
+  paste() { pasted = ''; openSheet(pasteSheet); $('#pasteText').focus(); },
+  doPaste() {
+    const l = parseList(pasted); closeSheet(true);
+    change(() => { for (const x of l) { const id = person(x.name, x.pos); if (!T().entries[id]) enlist(id, x.pos, x.status); } }, `Added ${l.length}`);
+  },
+  photo(d) { photoFor = d.id; $('#photoInput').value = ''; $('#photoInput').click(); },
+  recrop(d) { startCrop(d.id, photos[d.id].full); },
+  async saveCrop() {
+    const c = crop, side = Math.min(c.w, c.h) / c.zoom, v = document.createElement('canvas'); v.width = v.height = 320;
+    v.getContext('2d').drawImage(c.im, c.cx - side / 2, c.cy - side / 2, side, side, 0, 0, 320, 320);
+    const rec = { full: c.full, thumb: v.toDataURL('image/jpeg', .86), at: Date.now(), dirty: true };
+    try { await DB.set('photo:' + c.id, rec); } catch { toast("Couldn't save the photo. The phone may be out of space."); return; }
+    photos[c.id] = rec; P(c.id).ph = rec.at; closeSheet(); save(); render();
+  },
+  team(d) { ui.team = +d.id; const y = $('#main').scrollTop; render(); $('#main').scrollTop = y; },
+  rankBy(d) { ui.rank = d.id; render(); },
+  rankNext(d) { change(() => { const ids = coming(ui.rank), n = ids.filter(i => T().entries[i].r != null).length; moveRank(ids, ids.indexOf(d.id), n); }); },
+  clearRanks() { const pos = ui.rank; change(() => { for (const i of coming(pos)) delete T().entries[i].r; }, 'Ranking cleared'); },
+  pickUp(d) { ui.pick = ui.pick === d.id ? null : d.id; render(); },
+  drop() { ui.pick = null; render(); },
+  offTeam() { const id = ui.pick; ui.pick = null; change(() => unassign(id)); },
+  spot(d) {
+    const team = T().teams.find(t => t.id === d.t), now = lineup(team)[d.s], id = T().entries[ui.pick] ? ui.pick : null;
+    if (id === now || !id) { if (!T().entries[now]) return toast('Tap a person first, then the spot'); ui.pick = id ? null : now; return render(); }
+    ui.pick = null; change(() => assign(id, team, d.s));
+  },
+  slot(d) { openSheet(slotSheet(T().teams[ui.team].id, d.id)); },
+  place(d) { openSheet(placeSheet(d.id)); },
+  assign(d) { closeSheet(); change(() => assign(d.id, T().teams.find(t => t.id === d.t), d.s)); },
+  clearSlot(d) { closeSheet(); change(() => unassign(d.id)); },
+  teamMenu() { openSheet(teamMenu); },
+  kind(d) { change(() => { T().teams[ui.team].k = +d.id; }); },
+  fill() { closeSheet(); change(fillTeams, 'Open spots filled'); },
+  clearTeams() { closeSheet(); change(() => { T().lineup = {}; }, 'Teams cleared'); },
+  shareTeams() { shareText([T().name, niceDate(T().date)].filter(Boolean).join('\n') + '\n\n' + T().teams.map(teamText).join('\n\n')); },
+  export() { const t = T().teams[ui.team]; ex = { team: t, labels: false, all: teamPlayers(t), have: [], files: null, urls: [] }; openSheet(exportSheet); prepExport(t, false); },
+  labels() { prepExport(ex.team, !ex.labels); },
+  copyLineup() { copy(teamName(ex.team) + '\n' + ex.all.map((s, i) => `${i + 1}. ${P(s.id).name}, ${s.role.toLowerCase()}`).join('\n')); },
+  async sharePhotos() {
+    const files = ex.files;
+    if (navigator.canShare?.({ files })) {
+      try { await navigator.share({ files }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    ex.manual = true; drawSheet();
+  },
+  crew() { joinText = ''; openSheet(crewSheet); },
+  async startCrew() { try { await Sync.create(last); for (const id in photos) photos[id].dirty = true; drawSheet(); } catch { toast("Couldn't reach the server. Try again in a minute."); } },
+  async join() {
+    const r = await Sync.join(joinText);
+    if (r === 'ok') { load(Sync.view()); last = encode(S); store(); ui.team = -1; closeSheet(true); render(); Sync.pull(); toast("You're in"); }
+    else toast({ bad: "That doesn't look like an invite code", missing: 'No crew has that code', offline: "Couldn't reach the server" }[r]);
+  },
+  invite() { shareText(`Help plan ${T().name}\n\n1. Open ${location.href.split('#')[0]} in Safari, tap Share, then Add to Home Screen.\n2. Open the app, tap Join your crew, and paste this code:\n\n${Sync.code}`); },
+  async leave() { await Sync.leave(); drawSheet(); toast('Left. Your copy is still on this phone.'); },
+  theme(d) { setTheme(d.id); drawSheet(); },
+  tours() { openSheet(toursSheet); },
+  pick(d) { closeSheet(); change(() => { S.cur = d.id; ui.team = -1; ui.filter = 'all'; }); },
+  editTour(d) { change(() => { S.cur = d.id; }); openSheet(editTour); },
+  newTour(d) {
+    const from = T(), t = newTour('New tournament', from);
+    if (d.s) for (const [id, e] of Object.entries(from.entries)) t.entries[id] = { pos: e.pos, status: 'todo', ...(e.r != null ? { r: e.r } : {}) };
+    change(() => { S.tours.unshift(t); S.cur = t.id; ui.team = -1; ui.filter = 'all'; }); openSheet(editTour);
+  },
+  delTour() { const n = T().name; closeSheet(true); change(() => { S.tours = S.tours.filter(t => t.id !== T().id); S.cur = S.tours[0].id; }, n + ' deleted'); },
+  teams(d) {
+    const t = T();
+    if (d.s > 0) { if (t.teams.length < 8) change(() => t.teams.push({ id: uid(), name: '', k: t.teams.length % 4 })); }
+    else if (t.teams.length > 1) { const x = t.teams.at(-1); change(() => { t.teams.pop(); delete t.lineup[x.id]; }, teamPlayers(x).length ? teamName(x) + ' removed' : ''); }
+  },
+  need(d) { change(() => { const p = posOf(d.id); p.n = Math.max(0, Math.min(6, p.n + +d.s)); }); },
+  editPos(d) { openSheet(posSheet(d.id)); },
+  addPosition() { const id = 'x' + uid(); change(() => T().positions.push({ id, name: 'New position', n: 1 })); openSheet(posSheet(id)); $('#posname').select(); },
+  delPos(d) { const n = posName(d.id); if (T().positions.length < 2) return toast('Keep at least one position'); closeSheet(); change(() => { T().positions = T().positions.filter(p => p.id !== d.id); }, n + ' removed'); },
+  async backup() {
+    const f = new File([JSON.stringify({ dumpster: 1, state: S, photos })], `dumpster-battle-backup-${new Date().toLocaleDateString('en-CA')}.json`, { type: 'application/json' });
+    if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    offerFile(f);
+  },
+  restore() { $('#restoreInput').value = ''; $('#restoreInput').click(); },
+  async doRestore() {
+    const b = incoming; incoming = null;
+    try {
+      for (const id in b.photos) if (b.state.people[id]) { const at = Date.now(); photos[id] = { ...b.photos[id], at, dirty: true }; b.state.people[id].ph = at; await DB.set('photo:' + id, photos[id]); }
+      load(encode(migrate(b.state))); save(); closeSheet(true); render(); toast('Backup opened');
+    } catch { toast("Couldn't save the backup on this phone"); }
+  },
+};
+let incoming;
+function validBackup(b) {
+  const img = okImg;
+  const s = b?.state;
+  if (b?.dumpster !== 1 || !s?.people || !s.tours?.length) return false;
+  return Object.keys(s.people).every(okId) && Object.values(s.people).every(p => typeof p.name === 'string') &&
+    s.tours.every(t => okId(t.id) && Array.isArray(t.positions) && t.positions.length && Array.isArray(t.teams) && t.teams.length && t.teams.every(x => okId(x.id)) &&
+      t.entries && t.lineup && Object.entries(t.entries).every(([i, e]) => s.people[i] && STATUS[e.status])) &&
+    Object.values(b.photos || {}).every(p => img(p.full) && img(p.thumb));
+}
+const restoreSheet = () => head('Open this backup?', 'Cancel') + `<p style="margin-bottom:16px">It has ${plural(incoming.state.tours.length, 'tournament')} and ${Object.keys(incoming.state.people).length} people. It replaces everything on this phone${Sync.code ? ' and for your whole crew' : ''}.</p><button class="cta" data-a="doRestore">Replace with backup</button>`;
+
+document.addEventListener('click', e => {
+  if (e.target.id === 'scrim') return closeSheet(true);
+  const b = e.target.closest('[data-a]'); if (b && !b.disabled) A[b.dataset.a](b.dataset);
+});
+document.addEventListener('keydown', e => {
+  if (e.target.closest?.('.handle') && /^Arrow(Up|Down)$/.test(e.key)) {
+    e.preventDefault(); const id = e.target.closest('.rk').dataset.id, ids = coming(ui.rank), a = ids.indexOf(id), b = a + (e.key === 'ArrowUp' ? -1 : 1);
+    if (b >= 0 && b < ids.length) { change(() => moveRank(ids, a, b)); $(`.rk[data-id="${id}"] .handle`).focus(); } return;
+  }
+  if (e.key === 'Escape' && sheets.length) closeSheet();
+  if (e.key === 'Enter' && e.target.id === 'addName') { e.preventDefault(); A.addNew(); }
+  else if (e.key === 'Enter' && e.target.matches?.('input')) e.target.blur();
+});
+document.addEventListener('input', e => {
+  const el = e.target, v = el.value, f = el.dataset.f;
+  if (el.id === 'peopleSearch') { ui.q = v; $('#faces').innerHTML = facesGrid(); return; }
+  if (f === 'addq') { add.q = v; $('#addList').innerHTML = addList(); return; }
+  if (f === 'paste') { pasted = v; $('#pasteOut').innerHTML = pasteOut(); return; }
+  if (f === 'join') { joinText = v; return; }
+  if (f === 'zoom') { crop.zoom = +v; placeCrop(); return; }
+  if (f === 'date') T().date = v;
+  else if (f === 'team') T().teams.find(t => t.id === el.dataset.id).name = v.trim();
+  else if (!f || !v.trim()) return;
+  else if (f === 'name') P(el.dataset.id).name = v.trim();
+  else if (f === 'tour') T().name = v.trim();
+  else if (f === 'posname') posOf(el.dataset.id).name = v.trim();
+  save(); render();
+});
+$('#photoInput').addEventListener('change', e => e.target.files[0] && takePhoto(e.target.files[0]));
+$('#restoreInput').addEventListener('change', async e => {
+  try { incoming = JSON.parse(await e.target.files[0].text()); if (!validBackup(incoming)) throw 0; openSheet(restoreSheet); } catch { toast("That isn't a Dumpster Battle backup"); }
+});
+{ // pull the sheet down to close it
+  let y0 = null, dy = 0; const g = $('#grab'), s = $('#sheet');
+  g.addEventListener('pointerdown', e => { y0 = e.clientY; dy = 0; g.setPointerCapture(e.pointerId); s.style.transition = 'none'; });
+  g.addEventListener('pointermove', e => { if (y0 !== null) s.style.transform = `translateY(${dy = Math.max(0, e.clientY - y0)}px)`; });
+  const end = () => { if (y0 === null) return; y0 = null; s.style.transition = ''; s.style.transform = ''; if (dy > 90) closeSheet(true); };
+  g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end);
+}
+
+(async () => {
+  try {
+    S = await DB.get('state');
+    for (const k of await DB.keys()) if (k.startsWith('photo:')) {
+      const id = k.slice(6); if (S?.people[id]) photos[id] = await DB.get(k); else await DB.del(k);
+    }
+  } catch { setTimeout(() => toast("This browser won't keep your changes"), 400); }
+  if (S) migrate(S);
+  if (!S) { const t = newTour('Dumpster Battle'); S = { v: 1, people: {}, tours: [t], cur: t.id }; }
+  last = encode(S);
+  Sync.on = {
+    status() { if (sheets.length) redraw(); },
+    data(m) { load(m); last = encode(S); store(); redraw(); },
+    photos: () => photos,
+    uploaded(id) { delete photos[id].dirty; DB.set('photo:' + id, photos[id]).catch(() => {}); },
+    wanted: () => Object.values(S.people).filter(p => p.ph && photos[p.id]?.at !== p.ph && !photos[p.id]?.dirty).map(p => p.id),
+    async photo(id, rec) { photos[id] = rec; await DB.set('photo:' + id, rec).catch(() => {}); redraw(); },
+  };
+  render();
+  const c = Sync.available && await DB.get('sync').catch(() => null);
+  if (c) { Sync.code = c.code; Sync.pending = c.pending; Sync.listen(); }
+  addEventListener('online', () => Sync.wake());
+  document.addEventListener('visibilitychange', () => document.hidden || Sync.wake());
+  navigator.storage?.persist?.().catch(() => {});
+  if (location.protocol === 'https:') navigator.serviceWorker?.register('sw.js').catch(() => {});
+})();

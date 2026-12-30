@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dumpster Battle</title>
+<meta name="claude:search" content="A phone app for planning a volleyball tournament. Track who is invited and who said yes by position, keep everyone's photo, place players on teams on a court, and share a team's photos together. Clean light and dark looks with orange accents. Also: roster planner, invite list, team maker.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Dumpster Battle">
+<meta name="theme-color" content="#0d0d0f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <main id="main"></main>
+  <nav id="tabs"></nav>
+</div>
+<div id="scrim"></div>
+<section id="sheet" role="dialog" aria-modal="true" tabindex="-1"><div id="grab"><i></i></div><div id="sheetBody"></div></section>
+<div id="toast" role="status"></div>
+<input type="file" id="photoInput" accept="image/*" hidden>
+<input type="file" id="restoreInput" accept=".json,application/json" hidden>
+<script src="config.js"></script>
+<script src="art.js"></script>
+<script src="sync.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
