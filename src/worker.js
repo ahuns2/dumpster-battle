@@ -5,8 +5,8 @@ import { DurableObject } from 'cloudflare:workers';
    random code is the only key, so a crew can't be found without it. */
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
 const okPath = p => typeof p === 'string' && p.length < 200 && /^(people|tours)(\/[\w:]+)+$/.test(p);
-const okValue = v => v === null || v === true || (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.length <= 200);
-const okSet = s => s && typeof s === 'object' && !Array.isArray(s) && Object.keys(s).length <= 8000 && Object.entries(s).every(([k, v]) => okPath(k) && okValue(v));
+const okValue = (v, k) => v === null || v === true || (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.length <= (/\/notes\/\w+\/text$/.test(k) ? 4000 : 200));
+const okSet = s => s && typeof s === 'object' && !Array.isArray(s) && Object.keys(s).length <= 8000 && Object.entries(s).every(([k, v]) => okPath(k) && okValue(v, k));
 const okImage = (s, max) => typeof s === 'string' && s.length <= max && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s);
 
 export default {

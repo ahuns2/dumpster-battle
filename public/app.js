@@ -45,11 +45,11 @@ const newTour = (name, from) => ({
   id: uid(), name, date: '', where: '', o: -Date.now() / 1000 | 0,
   positions: structuredClone(from?.positions || POSITIONS),
   teams: (from?.teams || [1, 2, 3, 4]).map((_, i) => ({ id: uid(), name: '', k: i % 4 })),
-  entries: {}, lineup: {},
+  entries: {}, lineup: {}, games: {}, notes: {}, pics: {}, ...(from?.bo === 3 ? { bo: 3 } : {}),
 });
 let S = null;                 // the whole plan
 const photos = {};            // person id -> {full, thumb, at, dirty}
-const ui = { tab: 'list', team: -1, filter: 'all', q: '', rank: 'all', pick: null };
+const ui = { tab: 'list', team: -1, filter: 'all', q: '', rank: 'all', pick: null, play: null };
 let sheets = [];              // stack of functions that return sheet HTML
 
 // The tournament on screen. `within` runs something as if a past one were on screen.
@@ -76,6 +76,7 @@ const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 function migrate(st) {
   const h = x => x === 'oh' || x === 'op' ? 'h' : x;
   for (const t of st.tours) {
+    t.games ||= {}; t.notes ||= {}; t.pics ||= {};
     if (t.name === 'Dumpster Battle') t.name = 'Dumpster Battle v7';
     const old = t.positions.filter(p => h(p.id) === 'h' && p.id !== 'h');
     if (old.length) { t.positions[t.positions.indexOf(old[0])] = { id: 'h', name: 'Hitter', n: old.reduce((n, p) => n + p.n, 0) }; t.positions = t.positions.filter(p => p.id !== 'oh' && p.id !== 'op'); }
@@ -124,6 +125,7 @@ const I = {
   list: '<path d="m3 6 1.5 1.5L7 5M3 13l1.5 1.5L7 12M3 20l1.5 1.5L7 19M11 6.500h10M11 13.500h10M11 20h10"/>',
   court: '<path d="M3 4h18v16H3zM3 12h18M3 8.500h18M3 15.500h18"/>',
   rank: '<path d="M5 20v-6M12 20V9M19 20V4"/>',
+  play: '<path d="M3 5h7v6h5M3 17h7v-6M15 11h6"/>',
   people: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6.500 7-6.500s7 2.500 7 6.500M16 4.300a4 4 0 0 1 0 7.400M18.500 15c2.200 1 3.500 3 3.500 6"/>',
 };
 function face(id) {
@@ -143,6 +145,21 @@ const shortDate = d => {
 const daysTo = d => { const [y, m, a] = d.split('-').map(Number), n = new Date(); return Math.round((Date.UTC(y, m - 1, a) - Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5); };
 const countdown = d => { const n = d ? daysTo(d) : -1; return n < 0 ? '' : n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `In ${n} days`; };
 const whenWhere = t => [niceDate(t.date), t.where].filter(Boolean).join('\n');
+/* our own calendar, since the phone's date picker can't be restyled */
+let cal = null; // { key, y, m, months } for the one that's open
+const ymd = (y, m, d) => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+const dateField = (id, key, v) => `<button id="${id}" class="field ${cal?.key === key ? 'on' : ''}" data-a="cal" data-id="${key}" data-s="${v}" aria-expanded="${cal?.key === key}" aria-label="Date: ${v ? esc(shortDate(v)) : 'not set'}"><span class="nm ${v ? '' : 'tbd'}">${v ? esc(shortDate(v)) : 'Pick a date'}</span>${svg('<path d="M4 6h16v14H4zM4 10.500h16M8.500 3.500V7M15.500 3.500V7"/>', 20, 1.8)}</button>`;
+function calBox(key, v) {
+  if (cal?.key !== key) return '';
+  const { y, m, months } = cal, n = new Date(), now = ymd(n.getFullYear(), n.getMonth(), n.getDate()), name = (d, o) => d.toLocaleDateString(undefined, o);
+  const step = (by, l, d) => `<button class="go" data-a="calGo" data-s="${by}" aria-label="${l}">${svg(d, 20, 2.4)}</button>`;
+  const top = `<div class="calh">${step(-1, months ? 'Year before' : 'Month before', '<path d="m14.500 6-6 6 6 6"/>')}<button class="calt" data-a="calMonths" aria-expanded="${!!months}">${months ? y : esc(name(new Date(y, m, 1), { month: 'long', year: 'numeric' }))}${svg(I.down, 15, 2.6)}</button>${step(1, months ? 'Year after' : 'Month after', '<path d="m9.500 6 6 6-6 6"/>')}</div>`;
+  if (months) return `<div class="cal">${top}<div class="calm">${Array.from({ length: 12 }, (_, i) => `<button class="${v.startsWith(ymd(y, i, 1).slice(0, 7)) ? 'on' : ''}" data-a="calMonth" data-s="${i}">${esc(name(new Date(y, i, 1), { month: 'short' }))}</button>`).join('')}</div></div>`;
+  const taken = Object.fromEntries(S.tours.filter(t => t.date && t.date !== v).map(t => [t.date, t.name]));
+  return `<div class="cal">${top}<div class="cald" aria-hidden="true">${Array.from({ length: 7 }, (_, i) => `<span>${esc(name(new Date(2023, 0, 1 + i), { weekday: 'narrow' }))}</span>`).join('')}</div><div class="calg">${'<i></i>'.repeat(new Date(y, m, 1).getDay())}${Array.from({ length: new Date(y, m + 1, 0).getDate() }, (_, i) => {
+    const d = ymd(y, m, i + 1); return `<button class="${d === v ? 'on' : ''} ${d === now ? 'now' : ''} ${taken[d] ? 'had' : ''}" aria-pressed="${d === v}" aria-label="${esc(niceDate(d) + (taken[d] ? ', ' + taken[d] : ''))}" data-a="calPick" data-s="${d}">${i + 1}</button>`;
+  }).join('')}</div>${v ? '<button class="text" data-a="calPick" data-s="">Clear date</button>' : ''}</div>`;
+}
 // places used before, newest first, to tap instead of typing again
 const venues = t => [...new Set([...S.tours].sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.o - b.o).filter(x => x !== t).map(x => x.where).filter(Boolean))].slice(0, 6);
 const venuePick = (t, now, to) => { const l = venues(t).filter(v => v !== now); return l.length ? `<div class="wrap" style="margin-top:9px">${l.map(v => `<button class="chip" data-a="venue" data-id="${to}" data-s="${esc(v)}">${esc(v)}</button>`).join('')}</div>` : ''; };
@@ -313,6 +330,172 @@ function fillTeams() {
 }
 const teamText = t => teamName(t) + (t.f ? ` (${nth(t.f)})` : '') + '\n' + teamPlayers(t).map(s => `${s.role}: ${P(s.id).name}`).join('\n');
 
+/* ---------- game day: pool play, seeding and the bracket ---------- */
+const shortName = x => teamName(x).replace(/^Team (?=\D)/, '');
+// A saved score only counts while the same two teams are still in that game.
+const recFor = (id, a, b) => { const r = T().games?.[id]; return a && b && r?.ta === a.id && r.tb === b.id ? r : null; };
+const setsIn = r => r ? [0, 1, 2].filter(i => r['a' + i] != null || r['b' + i] != null).map(i => [r['a' + i] || 0, r['b' + i] || 0]) : [];
+const setWins = r => setsIn(r).reduce((w, [a, b]) => [w[0] + (a > b), w[1] + (b > a)], [0, 0]);
+const ahead = r => { const [a, b] = setWins(r); return a > b ? 'a' : b > a ? 'b' : null; };
+const winSide = r => r?.done ? ahead(r) : null;
+// Everyone plays everyone. Rounds are set so no team is in two games at once.
+function poolGames() {
+  const l = [...T().teams], out = []; if (l.length % 2) l.push(null); const n = l.length;
+  for (let r = 0; r < n - 1; r++) {
+    for (let i = 0; i < n / 2; i++) {
+      const p = l[i], q = l[n - 1 - i]; if (!p || !q) continue;
+      const [a, b] = p.id < q.id ? [p, q] : [q, p], id = `p:${a.id}:${b.id}`, rec = recFor(id, a, b);
+      out.push({ id, round: r + 1, a, b, r: rec, w: winSide(rec) });
+    }
+    l.splice(1, 0, l.pop());
+  }
+  return out;
+}
+// Wins, then who beat whom if two teams tie, then point difference, then points scored.
+function poolTable() {
+  const g = poolGames().filter(x => x.w), m = Object.fromEntries(T().teams.map((x, i) => [x.id, { x, i, w: 0, l: 0, pf: 0, d: 0 }]));
+  for (const { a, b, r, w } of g) {
+    const [p, q] = setsIn(r)[0], A = m[a.id], B = m[b.id];
+    A.pf += p; B.pf += q; A.d += p - q; B.d += q - p; if (w === 'a') { A.w++; B.l++; } else { B.w++; A.l++; }
+  }
+  const all = Object.values(m), beat = (p, q) => g.some(x => (x.w === 'a' ? x.a : x.b) === p.x && (x.w === 'a' ? x.b : x.a) === q.x);
+  return all.sort((p, q) => q.w - p.w || (all.filter(o => o.w === p.w).length === 2 ? beat(q, p) - beat(p, q) : 0) || q.d - p.d || q.pf - p.pf || p.i - q.i);
+}
+const seeded = () => T().teams.filter(x => x.sd).sort((a, b) => a.sd - b.sd);
+const started = () => seeded().length > 1;
+/* Double elimination for 2 to 8 teams. Missing teams are byes, which are never shown. */
+function bracket() {
+  const S1 = started() ? seeded() : null, n = S1 ? S1.length : T().teams.length; if (n < 2) return null;
+  let size = 2, k = 1, no = 0, order = [1]; while (size < n) { size *= 2; k++; }
+  while (order.length < size) { const m = order.length * 2 + 1; order = order.flatMap(s => [s, m - s]); }
+  const seat = s => s > n ? { bye: 1 } : S1 ? { team: S1[s - 1], seed: s } : { label: nth(s) + ' seed' };
+  const games = [], LR = 2 * (k - 1), W = [], L = [];
+  const play = (id, col, y, a, b, name, side) => {
+    const g = { id: 'b:' + id, col, y, a, b, name, side }; games.push(g);
+    for (const s of [a, b]) if (s.from) (s.from.to ||= g);
+    if (a.bye || b.bye) { g.skip = 1; g.win = a.bye ? b : a; g.lose = { bye: 1 }; return g; }
+    g.n = ++no; g.r = recFor(g.id, a.team, b.team); g.w = winSide(g.r);
+    const pick = s => ({ team: s.team, seed: s.seed });
+    g.win = { ...(g.w ? pick(g[g.w]) : { label: 'Winner of ' + g.n }), from: g };
+    g.lose = g.w ? pick(g.w === 'a' ? b : a) : { label: 'Loser of ' + g.n }; return g;
+  };
+  const low = size / 2;
+  W[1] = Array.from({ length: size / 2 }, (_, i) => play(`w1:${i}`, 0, i + .5, seat(order[2 * i]), seat(order[2 * i + 1]), '', 'w'));
+  for (let r = 2; r <= k; r++) {
+    const odd = 2 * r - 3, count = size / 2 ** r, ly = i => low + (i + .5) * 2 ** (r - 2);
+    L[odd] = Array.from({ length: count }, (_, i) => r === 2 ? play(`l1:${i}`, 0, ly(i), W[1][2 * i].lose, W[1][2 * i + 1].lose, '', 'l') : play(`l${odd}:${i}`, odd - 1, ly(i), L[odd - 1][2 * i].win, L[odd - 1][2 * i + 1].win, '', 'l'));
+    W[r] = Array.from({ length: count }, (_, i) => play(`w${r}:${i}`, odd, (i + .5) * 2 ** (r - 1), W[r - 1][2 * i].win, W[r - 1][2 * i + 1].win, '', 'w'));
+    // losers drop in from the other end, so teams don't meet again right away
+    L[odd + 1] = Array.from({ length: count }, (_, i) => play(`l${odd + 1}:${i}`, odd, ly(i), L[odd][i].win, W[r][count - 1 - i].lose, '', 'l'));
+  }
+  const top = W[k][0], bot = L[LR]?.[0], y = bot ? (top.y + bot.y) / 2 : top.y, col = Math.max(1, LR);
+  const gf = play('gf', col, y, top.win, bot ? bot.win : top.lose, 'Final', 'f'); let last = gf;
+  // the winners side has not lost yet, so it has to be beaten twice
+  if (gf.w === 'b') last = play('gf2', col + 1, y, gf.lose, gf.win, 'Deciding final', 'f');
+  const champ = last.w ? last.win.team : null, place = {};
+  if (champ) {
+    place[champ.id] = 1; place[last.lose.team.id] = 2; let p = 3;
+    for (let r = LR; r > 0; r--) { const out = L[r].filter(g => !g.skip); for (const g of out) place[g.lose.team.id] = p; p += out.length; }
+  }
+  return { games, shown: games.filter(g => !g.skip), low, size, cols: last.col + 1, champ, place };
+}
+// Once there's a champion the placings fill themselves in.
+function settle() { if (!started()) return; const p = bracket().place; for (const x of T().teams) if (p[x.id]) x.f = p[x.id]; else delete x.f; }
+const findGame = id => id.startsWith('p:') ? poolGames().find(g => g.id === id) : bracket()?.games.find(g => g.id === id);
+const pair = g => g.id.startsWith('p:') ? [g.a, g.b] : [g.a.team, g.b.team];
+const needSets = g => g.id.startsWith('b:') && T().bo === 3 ? 2 : 1;
+const points = (g, s) => { const l = setsIn(g.r); return !l.length ? '' : needSets(g) > 1 && l.length > 1 ? setWins(g.r)[s === 'a' ? 0 : 1] : l[0][s === 'a' ? 0 : 1]; };
+const side = (x, extra = '') => `<span class="tm" style="--t:${KINDS[x.k].bg}">${emblem(x.k, 20)}<span class="nm">${esc(shortName(x))}</span>${extra}</span>`;
+const gameRow = (g, live = true) => {
+  const [a, b] = pair(g), c = s => g.w ? (g.w === s ? 'won1' : 'lost1') : '', on = !g.w && setsIn(g.r).length;
+  const body = `<span class="vs">${[[a, 'a'], [b, 'b']].map(([x, s]) => `<span class="${c(s)}">${side(x, `<b>${points(g, s)}</b>`)}</span>`).join('')}</span><span class="${on ? 'live' : 'note'}">${g.w ? 'Final' : on ? 'Playing' : live ? 'Score' : ''}</span>`;
+  return live ? `<button class="row game" data-a="game" data-id="${g.id}">${body}</button>` : `<div class="row game">${body}</div>`;
+};
+const poolTableHtml = () => {
+  const l = poolTable(), any = l.some(r => r.w + r.l);
+  return `<div class="tbl">${l.map((r, i) => `<div class="row"><b class="num">${any ? i + 1 : '–'}</b>${side(r.x)}<span class="wl">${r.w}–${r.l}</span><span class="df">${r.d > 0 ? '+' : r.d < 0 ? '−' : ''}${Math.abs(r.d)}</span></div>`).join('')}</div>`;
+};
+const poolHtml = live => { let at = 0; return poolGames().map(g => `${g.round !== at ? `<span class="lab">Round ${at = g.round}</span>` : ''}${gameRow(g, live)}`).join(''); };
+function bracketHtml(live = true) {
+  const b = bracket(); if (!b) return '<p class="note">Add at least two teams first.</p>';
+  const gap = 18, room = Math.min(innerWidth, 620) - 36, w = Math.max(104, Math.min(170, Math.floor((room - (b.cols - 1) * gap) / b.cols))), slot = 92, h = 62, lowGap = b.size > 2 ? 30 : 0;
+  const X = g => g.col * (w + gap), Y = g => 26 + g.y * slot + (g.side === 'l' ? lowGap : g.side === 'f' ? lowGap / 2 : 0);
+  const H = 26 + (b.size > 2 ? b.size / 2 + Math.max(1, b.size / 4) : 1) * slot + lowGap, W = b.cols * (w + gap) - gap;
+  const lines = b.shown.filter(g => g.to && !g.to.skip).map(g => { const x = X(g) + w, y = Y(g), m = X(g.to) - gap / 2, y2 = Y(g.to) + (Y(g) < Y(g.to) - 1 ? -14 : Y(g) > Y(g.to) + 1 ? 14 : 0); return `<path d="M${x} ${y}H${m}V${y2}H${X(g.to)}"${g.w ? ' class="on"' : ''}/>`; }).join('');
+  const line = (g, s) => { const p = g[s]; return `<span class="${g.w ? g.w === s ? 'won1' : 'lost1' : ''}"${p.team ? ` style="--t:${KINDS[p.team.k].bg}"` : ''}>${p.team ? emblem(p.team.k, 14) : ''}<span class="nm ${p.team ? '' : 'tbd'}">${esc(p.team ? shortName(p.team) : p.label)}</span><b>${points(g, s)}</b></span>`; };
+  return `<div class="brk"><div style="width:${W}px;height:${H}px"><svg width="${W}" height="${H}" aria-hidden="true">${lines}</svg>${b.size > 2 ? `<h3 style="top:0">Winners</h3><h3 style="top:${26 + b.low * slot + 6}px">Losers</h3>` : ''}${b.shown.map(g => {
+    const ok = live && g.a.team && g.b.team, tag = ok ? 'button' : 'div', now = g.a.team && g.b.team && !g.w;
+    return `<${tag} class="bx ${now && live ? 'now' : ''}" ${ok ? `data-a="game" data-id="${g.id}"` : ''} style="left:${X(g)}px;top:${Y(g) - h / 2}px;width:${w}px;height:${h}px"><small>${g.name ? g.name : 'Game ' + g.n}</small>${line(g, 'a')}${line(g, 'b')}</${tag}>`;
+  }).join('')}</div></div>`;
+}
+const boSeg = () => `<span class="lab">Bracket matches</span><div class="seg">${[[1, 'One set'], [3, 'Best of 3']].map(([v, l]) => `<button class="${(T().bo || 1) === v ? 'on' : ''}" aria-pressed="${(T().bo || 1) === v}" data-a="bestOf" data-id="${v}">${l}</button>`).join('')}</div>`;
+const champHtml = b => b?.champ ? `<div class="champ" style="--t:${KINDS[b.champ.k].bg}">${emblem(b.champ.k, 46)}<span><small>${esc(T().name)} champions</small><b>${esc(teamName(b.champ))}</b></span></div>` : '';
+function viewPlay() {
+  const t = T(), on = started(), tab = ui.play || (on ? 'bracket' : 'pool');
+  const h = `<header class="top">${titleBar('')}</header><div class="playtabs"><div class="seg">${[['pool', 'Pool play'], ['bracket', 'Bracket'], ['extras', 'Notes, photos']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" aria-pressed="${tab === k}" data-a="playTab" data-id="${k}">${l}</button>`).join('')}</div></div>`;
+  if (tab === 'extras') return h + `<section class="group">${extras(t)}</section><div class="pad"></div>`;
+  if (t.teams.length < 2) return h + '<div class="empty"><h2>Not enough teams</h2><p>Add at least two teams to set up games.</p></div>';
+  if (tab === 'pool') {
+    const g = poolGames(), left = g.filter(x => !x.w).length;
+    return h + `<section class="group"><div class="gh"><h2>${on ? 'Pool results' : 'Seeding'}</h2><span>${left ? `${g.length - left} of ${g.length} played` : 'All played'}</span></div>${poolTableHtml()}<p class="note" style="margin-top:8px">One set to 25. Ties go to the team that won their game, then point difference.</p>
+      ${on ? '' : `<button class="cta ${left ? 'alt' : ''}" style="margin-top:14px" data-a="seedSheet">Start the bracket</button>`}${poolHtml(true)}</section><div class="pad"></div>`;
+  }
+  const b = bracket(), next = b.shown.filter(g => g.a.team && g.b.team && !g.w);
+  return h + `<section class="group">${champHtml(b)}${on ? next.length ? `<div class="gh"><h2>Up next</h2></div>${next.map(g => gameRow(g)).join('')}` : '' : `<p class="note" style="margin-bottom:12px">Teams drop in here by seed once pool play is done.</p><button class="cta" data-a="seedSheet">Start the bracket</button>`}
+    <div style="height:18px"></div>${bracketHtml()}<p class="note" style="margin-top:12px">Lose twice and you're out. If the team from the losers side wins the final, they play one more to decide it.</p>${boSeg()}
+    ${on ? '<button class="text red" style="margin-top:12px" data-a="resetBracket">Clear the bracket</button>' : ''}</section><div class="pad"></div>`;
+}
+let seedIds = [];
+const seedSheet = () => {
+  const l = seedIds.map(i => T().teams.find(x => x.id === i)).filter(Boolean), left = poolGames().filter(g => !g.w).length;
+  return head('Start the bracket', 'Cancel') + `<p class="note">${left ? `${plural(left, 'pool game')} still ${left === 1 ? 'has' : 'have'} no final score. ` : ''}Seeds come from pool play. Use the arrows if you want to change them.</p>${l.map((x, i) => `<div class="row"><b class="num">${i + 1}</b>${side(x)}<button class="btn" data-a="seedUp" data-id="${i}" aria-label="Move ${esc(teamName(x))} up" ${i ? '' : 'disabled'}>${svg('<path d="M12 19V5M6 11l6-6 6 6"/>', 18, 2.4)}</button></div>`).join('')}${boSeg()}<button class="cta" style="margin-top:18px" data-a="startBracket">Lock in seeds and start</button>`;
+};
+const finalText = g => {
+  const w = ahead(g.r), n = setWins(g.r); if (!w || Math.max(...n) < needSets(g)) return 'Save as final';
+  const p = setsIn(g.r), s = needSets(g) > 1 ? n : p[0]; return `Final: ${esc(shortName(pair(g)[w === 'a' ? 0 : 1]))} ${Math.max(...s)}–${Math.min(...s)}`;
+};
+const gameSheet = id => () => {
+  const g = findGame(id), [a, b] = g ? pair(g) : []; if (!a || !b) return head('Game') + '<p class="note">The teams for this game changed.</p>';
+  const r = g.r || {}, n = needSets(g) > 1 ? Math.max(2, setsIn(r).length, setWins(r)[0] === 1 && setWins(r)[1] === 1 ? 3 : 0) : 1, done = !!g.w;
+  return head(g.name || (g.n ? 'Game ' + g.n : 'Pool play')) + Array.from({ length: n }, (_, i) => `${n > 1 ? `<span class="lab">Set ${i + 1}</span>` : ''}<div class="two score">${[[a, 'a'], [b, 'b']].map(([x, s]) => `<div>${side(x)}<input inputmode="numeric" pattern="[0-9]*" maxlength="2" data-f="score" data-id="${id}" data-s="${s + i}" value="${r[s + i] ?? ''}" placeholder="0" aria-label="${esc(teamName(x))} points" ${done ? 'disabled' : ''}>${done ? '' : `<div class="pm"><button data-a="point" data-id="${id}" data-s="${s + i}" data-n="-1" aria-label="Take a point from ${esc(teamName(x))}">−</button><button data-a="point" data-id="${id}" data-s="${s + i}" data-n="1" aria-label="Point for ${esc(teamName(x))}">+1</button></div>`}</div>`).join('')}</div>`).join('') +
+    (done ? `<button class="cta alt" style="margin-top:18px" data-a="fixScore" data-id="${id}">Fix this score</button>` : `<button class="cta" id="finalBtn" style="margin-top:18px" data-a="finalScore" data-id="${id}">${finalText(g)}</button><p class="note" style="margin-top:8px">Everyone on the committee sees the score as you go.</p>`);
+};
+function setPoint(id, key, v) {
+  const g = findGame(id), [a, b] = g ? pair(g) : []; if (!a || !b || g.w) return;
+  const r = g.r || ((T().games ||= {})[id] = { ta: a.id, tb: b.id });
+  if (v === null) delete r[key]; else r[key] = Math.max(0, Math.min(99, v));
+}
+
+/* ---------- notes and photos from the day ---------- */
+const picSrc = i => photos[i]?.thumb;
+const extras = t => {
+  const notes = Object.values(t.notes || {}).filter(n => n.text.trim()).sort((a, b) => a.at - b.at), pics = Object.keys(t.pics || {}).sort((a, b) => t.pics[a] - t.pics[b] || (a < b ? -1 : 1));
+  return `<div class="gh"><h2>Photos</h2><span>${pics.length || ''}</span></div>${pics.length ? `<div class="shots">${pics.map(i => `<button data-a="pic" data-t="${t.id}" data-id="${i}" aria-label="Open photo">${picSrc(i) ? `<img src="${esc(picSrc(i))}" alt="">` : '<span class="note">Loading</span>'}</button>`).join('')}</div>` : '<p class="note">Group shots and anything else from the day.</p>'}<button class="cta alt" style="margin:12px 0 24px" data-a="addPics" data-id="${t.id}">Add photos</button>
+  <div class="gh"><h2>Notes</h2><span>${notes.length || ''}</span></div>${notes.map(n => `<button class="row memo" data-a="note" data-t="${t.id}" data-id="${n.id}">${esc(n.text.trim())}</button>`).join('') || '<p class="note">What to bring, what went well, what to change next time.</p>'}<button class="cta alt" style="margin-top:12px" data-a="note" data-t="${t.id}">Add a note</button>`;
+};
+const tourOf = id => S.tours.find(t => t.id === id);
+const noteSheet = (tid, id) => () => { const n = tourOf(tid)?.notes?.[id]; return head('Note', 'Done') + (n ? `<textarea id="noteText" data-f="note" data-t="${tid}" data-id="${id}" rows="9" maxlength="4000" aria-label="Note">${esc(n.text)}</textarea><button class="text red" style="margin-top:10px" data-a="delNote" data-t="${tid}" data-id="${id}">Delete note</button>` : '<p class="note">Deleted</p>'); };
+const picSheet = (tid, id) => () => { const p = photos[id]; return head('Photo') + (tourOf(tid)?.pics?.[id] ? `${p ? `<img class="shot" src="${esc(p.full)}" alt="">` : '<p class="note">Still loading</p>'}<button class="cta" style="margin-top:14px" data-a="sharePic" data-id="${id}" ${p ? '' : 'disabled'}>Share or save</button><button class="text red" style="margin-top:8px" data-a="delPic" data-t="${tid}" data-id="${id}">Delete photo</button>` : '<p class="note">Deleted</p>'); };
+const hasPic = id => S.tours.some(t => t.pics?.[id]);
+let picsFor;
+async function addPics(files) {
+  const t = tourOf(picsFor), room = 40 - Object.keys(t.pics || {}).length, done = {}; let bad = 0;
+  if (files.length > room) toast(room > 0 ? `Only room for ${room} more` : 'That tournament is full at 40 photos'); else toast(files.length > 1 ? `Adding ${files.length} photos` : 'Adding photo');
+  for (const f of files.slice(0, Math.max(0, room))) {
+    const url = URL.createObjectURL(f);
+    try {
+      const im = await loadImg(url), w = im.naturalWidth, h = im.naturalHeight, id = uid(), at = Date.now();
+      const draw = (cw, ch, sx, sy, sw, sh) => { const c = document.createElement('canvas'); c.width = cw; c.height = ch; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cw, ch); x.drawImage(im, sx, sy, sw, sh, 0, 0, cw, ch); return c; };
+      const k = Math.min(1, 1800 / Math.max(w, h)), big = draw(Math.round(w * k), Math.round(h * k), 0, 0, w, h), z = Math.min(w, h);
+      let q = .86, full = big.toDataURL('image/jpeg', q); while (full.length > 1.4e6 && q > .3) full = big.toDataURL('image/jpeg', q -= .12);
+      const rec = { full, thumb: draw(300, 300, (w - z) / 2, (h - z) / 2, z, z).toDataURL('image/jpeg', .8), at, dirty: true };
+      await DB.set('photo:' + id, rec); photos[id] = rec; done[id] = at;
+    } catch { bad++; } finally { URL.revokeObjectURL(url); }
+  }
+  if (Object.keys(done).length) change(() => { const x = tourOf(picsFor); if (x) Object.assign(x.pics ||= {}, done); });
+  if (bad) toast(`${plural(bad, 'photo')} wouldn't open`);
+}
+
 /* ---------- people tab ---------- */
 function viewPeople() {
   return `<header class="top"><div class="bar"><h1 class="title" >People</h1><button class="round" data-a="newPerson" aria-label="New person">${svg(I.plus, 24, 2.6)}</button></div>
@@ -326,9 +509,9 @@ function facesGrid() {
 }
 
 function render() {
-  const keep = ['.seats', '.filters', '.tray', '.board', '.teambar'].map(q => [q, $(q)?.scrollLeft]);
-  $('#main').innerHTML = { list: viewList, rank: viewRank, teams: viewTeams, people: viewPeople }[ui.tab]();
-  $('#tabs').innerHTML = [['list', 'List', I.list], ['rank', 'Rank', I.rank], ['teams', 'Teams', I.court], ['people', 'People', I.people]]
+  const keep = ['.seats', '.filters', '.tray', '.board', '.teambar', '.brk'].map(q => [q, $(q)?.scrollLeft]);
+  $('#main').innerHTML = { list: viewList, rank: viewRank, teams: viewTeams, play: viewPlay, people: viewPeople }[ui.tab]();
+  $('#tabs').innerHTML = [['list', 'List', I.list], ['rank', 'Rank', I.rank], ['teams', 'Teams', I.court], ['play', 'Game day', I.play], ['people', 'People', I.people]]
     .map(([k, l, i]) => `<button data-a="tab" data-id="${k}" class="${ui.tab === k ? 'on' : ''}" ${ui.tab === k ? 'aria-current="page"' : ''}>${svg(i, 24, 1.9)}${l}</button>`).join('');
   for (const [q, x] of keep) if (x && $(q)) $(q).scrollLeft = x;
   const c = $('.court');
@@ -343,11 +526,11 @@ const head = (t, done = sheets.length > 1 ? 'Back' : 'Done') => `<div class="sh"
 let lastFocus;
 function openSheet(fn) {
   if (!sheets.length) lastFocus = document.activeElement;
-  sheets.push(fn); drawSheet(); $('#sheetBody').scrollTop = 0;
+  cal = null; sheets.push(fn); drawSheet(); $('#sheetBody').scrollTop = 0;
   document.body.classList.add('sheeton'); $('#sheet').style.transform = ''; $('#sheet').focus({ preventScroll: true });
 }
 function closeSheet(all) {
-  document.activeElement?.blur?.();
+  document.activeElement?.blur?.(); cal = null;
   sheets = all ? [] : sheets.slice(0, -1);
   if (sheets.length) drawSheet(); else { document.body.classList.remove('sheeton'); $('#sheet').style.transform = ''; lastFocus?.focus?.({ preventScroll: true }); }
 }
@@ -437,8 +620,9 @@ const pastSheet = id => () => {
   return within(t, () => head(t.name) + (t.date || t.where ? `<p class="note">${esc([shortDate(t.date), t.where].filter(Boolean).join(' at '))}</p>` : '') + [...t.teams].sort((a, b) => (a.f || 99) - (b.f || 99)).map(x => {
     const l = teamPlayers(x); return l.length ? `<section class="old" style="--t:${KINDS[x.k].bg}"><h3>${emblem(x.k, 20)}<span style="flex:1">${esc(teamName(x))}</span>${x.f === 1 ? `<span class="won">${svg(CUP, 17, 2)}Winner</span>` : ''}</h3><div>${l.map(s => `<span>${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small></span>`).join('')}</div>${placePick(t, x)}</section>` : '';
   }).join('') + (Object.keys(placed()).length ? '' : '<p class="note" style="margin:14px 0">No teams were made for this one.</p>') +
+    (started() ? `<span class="lab">Bracket</span>${bracketHtml(false)}` : '') + (poolGames().some(g => g.w) ? `<span class="lab">Pool play</span>${poolTableHtml()}${poolHtml(false)}` : '') + `<div style="height:22px"></div>${extras(t)}` +
     `<div style="margin-top:20px"><button class="cta alt" data-a="sharePast" data-id="${id}">Send these teams as text</button></div>
-    <label class="lab" for="pastName">Name</label><input id="pastName" data-f="pastName" data-id="${id}" value="${esc(t.name)}" autocomplete="off"><label class="lab" for="pastDate">Date</label><input id="pastDate" type="date" data-f="pastDate" data-id="${id}" value="${esc(t.date)}"><label class="lab" for="pastWhere">Place</label><input id="pastWhere" data-f="pastWhere" data-id="${id}" value="${esc(t.where)}" autocomplete="off" autocapitalize="words">${venuePick(t, t.where, id)}
+    <label class="lab" for="pastName">Name</label><input id="pastName" data-f="pastName" data-id="${id}" value="${esc(t.name)}" autocomplete="off"><span class="lab">Date</span>${dateField('pastDate', id, t.date)}${calBox(id, t.date)}<label class="lab" for="pastWhere">Place</label><input id="pastWhere" data-f="pastWhere" data-id="${id}" value="${esc(t.where)}" autocomplete="off" autocapitalize="words">${venuePick(t, t.where, id)}
     <button class="text" style="margin-top:12px" data-a="reopen" data-id="${id}">Go back to planning this one</button><br><button class="text red" data-a="delPast" data-id="${id}">Delete it</button>`);
 };
 /* typing in an old tournament: one block of names per team */
@@ -481,7 +665,7 @@ function buildPast(name, teams) {
   return t;
 }
 const addPastSheet = () => head('Add a past tournament') + `<label class="lab" for="oldName" style="margin-top:4px">Name</label><input id="oldName" data-f="oldName" value="${esc(old.name)}" autocomplete="off">
-  <div class="two"><div><label class="lab" for="oldDate">Date</label><input id="oldDate" type="date" data-f="oldDate" value="${esc(old.date)}"></div><div><label class="lab" for="oldWhere">Place</label><input id="oldWhere" data-f="oldWhere" value="${esc(old.where)}" autocomplete="off" autocapitalize="words"></div></div>${venuePick(null, old.where, 'old')}
+  <div class="two"><div><span class="lab">Date</span>${dateField('oldDate', 'old', old.date)}</div><div><label class="lab" for="oldWhere">Place</label><input id="oldWhere" data-f="oldWhere" value="${esc(old.where)}" autocomplete="off" autocapitalize="words"></div></div>${calBox('old', old.date)}${venuePick(null, old.where, 'old')}
   <label class="lab" for="oldText">Teams</label><textarea id="oldText" data-f="oldText" rows="9" placeholder="Team Marcus&#10;Marcus, setter&#10;Jordan&#10;Kelsey&#10;&#10;Team Priya&#10;Priya&#10;Lucas">${esc(old.text)}</textarea><div id="oldOut">${oldOut()}</div>`;
 function oldOut() {
   const l = parseTeams(old.text); if (!l.length) return `<p class="note" style="margin-top:12px">Put each name on its own line, with a blank line between teams. Positions are optional. Spell names the way they are in the app so they count as the same person.</p>`;
@@ -610,7 +794,7 @@ const editTour = () => {
   const t = T(), per = t.positions.reduce((n, p) => n + p.n, 0);
   const step = (a, id, v, l) => `<div class="step"><button data-a="${a}" data-id="${esc(id)}" data-s="-1" aria-label="Fewer ${esc(l)}">−</button><output>${v}</output><button data-a="${a}" data-id="${esc(id)}" data-s="1" aria-label="More ${esc(l)}">+</button></div>`;
   return head('Edit tournament') + `<label class="lab" for="toname">Name</label><input id="toname" data-f="tour" value="${esc(t.name)}" autocomplete="off">
-    <label class="lab" for="todate">Date</label><input id="todate" type="date" data-f="date" value="${esc(t.date)}">
+    <span class="lab">Date</span>${dateField('todate', 'cur', t.date)}${calBox('cur', t.date)}
     <label class="lab" for="towhere">Place</label><input id="towhere" data-f="where" value="${esc(t.where)}" placeholder="Gym, park or address" autocomplete="off" autocapitalize="words">${venuePick(t, t.where, t.id)}
     <div class="row" style="margin-top:12px"><span style="flex:1">Teams</span>${step('teams', '', t.teams.length, 'teams')}</div>
     <span class="lab">Players per team, by position</span>${t.positions.map(p => `<div class="row"><button class="who" data-a="editPos" data-id="${esc(p.id)}"><span class="nm">${esc(p.name)}</span></button>${step('need', p.id, p.n, p.name)}</div>${p.id === 'h' ? '<p class="note" style="margin:8px 0">On a team, one hitter is the opposite and the rest are outsides.</p>' : ''}`).join('')}
@@ -668,6 +852,33 @@ const A = {
     const msg = d.s === 'no' ? `${P(d.id).name} is out${on ? ` and off ${teamName(on.team)}` : ''}` : sheets.length ? '' : `${P(d.id).name}: ${STATUS[d.s].toLowerCase()}`;
     change(() => { e.status = d.s; if (d.s === 'no') unassign(d.id); }, msg);
   },
+  cal(d) {
+    if (cal?.key === d.id) cal = null; else { const [y, m] = d.s ? d.s.split('-').map(Number) : [new Date().getFullYear(), new Date().getMonth() + 1]; cal = { key: d.id, y, m: m - 1 }; }
+    drawSheet(); $('.cal')?.scrollIntoView({ block: 'nearest' });
+  },
+  calGo(d) { if (cal.months) cal.y += +d.s; else { const n = new Date(cal.y, cal.m + +d.s, 1); cal.y = n.getFullYear(); cal.m = n.getMonth(); } drawSheet(); },
+  calMonths() { cal.months = !cal.months; drawSheet(); },
+  calMonth(d) { cal.m = +d.s; cal.months = false; drawSheet(); },
+  calPick(d) { const k = cal.key; cal = null; if (k === 'old') { old.date = d.s; return drawSheet(); } change(() => { (k === 'cur' ? T() : tourOf(k)).date = d.s; }); },
+  playTab(d) { ui.play = d.id; render(); },
+  game(d) { openSheet(gameSheet(d.id)); },
+  point(d) { const v = (findGame(d.id)?.r?.[d.s] || 0) + +d.n; change(() => setPoint(d.id, d.s, v)); },
+  finalScore(d) {
+    const g = findGame(d.id), w = g && ahead(g.r); if (!w || Math.max(...setWins(g.r)) < needSets(g)) return toast(g && needSets(g) > 1 ? 'Someone has to win two sets first' : "It can't end in a tie");
+    const name = shortName(pair(g)[w === 'a' ? 0 : 1]); closeSheet(); change(() => { g.r.done = true; settle(); }, `${name} won`);
+  },
+  fixScore(d) { change(() => { delete findGame(d.id).r.done; settle(); }); },
+  bestOf(d) { change(() => { if (+d.id === 3) T().bo = 3; else delete T().bo; settle(); }); },
+  seedSheet() { seedIds = poolTable().map(r => r.x.id); openSheet(seedSheet); },
+  seedUp(d) { const i = +d.id; [seedIds[i - 1], seedIds[i]] = [seedIds[i], seedIds[i - 1]]; drawSheet(); },
+  startBracket() { closeSheet(); ui.play = 'bracket'; change(() => { const t = T(); for (const g in t.games) if (g.startsWith('b:')) delete t.games[g]; seedIds.forEach((id, i) => { const x = t.teams.find(y => y.id === id); if (x) x.sd = i + 1; }); }, 'Bracket is set'); $('#main').scrollTop = 0; },
+  resetBracket() { change(() => { const t = T(); for (const g in t.games) if (g.startsWith('b:')) delete t.games[g]; for (const x of t.teams) { delete x.sd; delete x.f; } }, 'Bracket cleared'); },
+  note(d) { const t = tourOf(d.t); let id = d.id; if (!id) { id = uid(); (t.notes ||= {})[id] = { id, text: '', at: Date.now() }; } openSheet(noteSheet(d.t, id)); if (!d.id) $('#noteText').focus(); },
+  delNote(d) { closeSheet(); change(() => { delete tourOf(d.t).notes[d.id]; }, 'Note deleted'); },
+  addPics(d) { picsFor = d.id; $('#picsInput').value = ''; $('#picsInput').click(); },
+  pic(d) { openSheet(picSheet(d.t, d.id)); },
+  async sharePic(d) { const f = toFile(photos[d.id].full, 'Dumpster Battle'); if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } } offerFile(f); },
+  delPic(d) { closeSheet(); if (Sync.code) setTimeout(() => { if (!hasPic(d.id)) Sync.req('/photos/' + d.id, 'DELETE').catch(() => {}); }, 6000); change(() => { delete tourOf(d.t).pics[d.id]; }, 'Photo deleted'); },
   person(d) { openSheet(personSheet(d.id)); },
   newPerson() { const id = uid(); change(() => { S.people[id] = { id, name: 'New person', pos: null, also: [] }; }); openSheet(personSheet(id)); $('#pname').value = ''; $('#pname').placeholder = 'Name'; $('#pname').focus(); },
   pos(d) { change(() => { const e = T().entries[d.id], p = P(d.id); if (e) { e.pos = d.s; p.pos ||= d.s; } else p.pos = d.s; }); },
@@ -740,7 +951,7 @@ const A = {
   newTour(d) {
     const from = T(), t = newTour(nextName(), from);
     if (d.s) for (const [id, e] of Object.entries(from.entries)) t.entries[id] = { pos: e.pos, status: 'todo', ...(e.r != null ? { r: e.r } : {}) };
-    change(() => { from.done = true; S.tours.unshift(t); S.cur = t.id; ui.team = -1; ui.filter = 'all'; ui.pick = null; }, `${from.name} saved to past tournaments`); openSheet(editTour); if (within(from, () => Object.keys(placed()).length)) openSheet(resultSheet(from.id));
+    change(() => { from.done = true; S.tours.unshift(t); S.cur = t.id; ui.team = -1; ui.filter = 'all'; ui.pick = null; }, `${from.name} saved to past tournaments`); ui.play = null; openSheet(editTour); if (within(from, () => Object.keys(placed()).length && !(started() && bracket().champ))) openSheet(resultSheet(from.id));
   },
   place1(d) { change(() => { const x = S.tours.find(t => t.id === d.t).teams.find(x => x.id === d.id); if (x.f === +d.s) delete x.f; else x.f = +d.s; }); },
   venue(d) { if (d.id === 'old') { old.where = d.s; return drawSheet(); } change(() => { S.tours.find(t => t.id === d.id).where = d.s; }); },
@@ -755,7 +966,7 @@ const A = {
   delPast(d) { const t = S.tours.find(x => x.id === d.id); closeSheet(); change(() => { S.tours = S.tours.filter(x => x !== t); }, t.name + ' deleted'); },
   delTour() { const n = T().name; closeSheet(true); change(() => { const x = T().id; S.tours = S.tours.filter(t => t.id !== x); S.cur = T().id; }, n + ' deleted'); },
   teams(d) {
-    const t = T();
+    const t = T(); if (started()) return toast('Clear the bracket before changing the teams');
     if (d.s > 0) { if (t.teams.length < 8) change(() => t.teams.push({ id: uid(), name: '', k: t.teams.length % 4 })); }
     else if (t.teams.length > 1) { const x = t.teams.at(-1); change(() => { t.teams.pop(); delete t.lineup[x.id]; }, teamPlayers(x).length ? teamName(x) + ' removed' : ''); }
   },
@@ -772,7 +983,7 @@ const A = {
   async doRestore() {
     const b = incoming; incoming = null;
     try {
-      for (const id in b.photos) if (b.state.people[id]) { const at = Date.now(); photos[id] = { ...b.photos[id], at, dirty: true }; b.state.people[id].ph = at; await DB.set('photo:' + id, photos[id]); }
+      for (const id in b.photos) { const p = b.state.people[id], t = b.state.tours.find(t => t.pics?.[id]); if (!p && !t) continue; const at = Date.now(); photos[id] = { ...b.photos[id], at, dirty: true }; if (p) p.ph = at; else t.pics[id] = at; await DB.set('photo:' + id, photos[id]); }
       load(encode(migrate(b.state))); save(); closeSheet(true); render(); toast('Backup opened');
     } catch { toast("Couldn't save the backup on this phone"); }
   },
@@ -809,13 +1020,16 @@ document.addEventListener('input', e => {
   if (f === 'paste') { pasted = v; $('#pasteOut').innerHTML = pasteOut(); return; }
   if (f === 'oldName') { old.name = v; return; }
   if (f === 'oldText') { old.text = v; $('#oldOut').innerHTML = oldOut(); return; }
-  if (f === 'oldDate') { old.date = v; return; }
   if (f === 'oldWhere') { old.where = v; return; }
-  if (f === 'pastDate' || f === 'pastWhere' || (f === 'pastName' && v.trim())) { const t = S.tours.find(x => x.id === el.dataset.id); if (f === 'pastDate') t.date = v; else if (f === 'pastWhere') t.where = v.trim(); else t.name = v.trim(); save(); return; }
+  if (f === 'pastWhere' || (f === 'pastName' && v.trim())) { const t = S.tours.find(x => x.id === el.dataset.id); if (f === 'pastWhere') t.where = v.trim(); else t.name = v.trim(); save(); return; }
+  if (f === 'score') {
+    const c = v.replace(/\D/g, '').slice(0, 2); if (c !== v) el.value = c; setPoint(el.dataset.id, el.dataset.s, c === '' ? null : +c); save(); render();
+    const g = findGame(el.dataset.id); if (g && $('#finalBtn')) $('#finalBtn').innerHTML = finalText(g); return;
+  }
+  if (f === 'note') { const n = tourOf(el.dataset.t)?.notes?.[el.dataset.id]; if (n) { n.text = v; save(); render(); } return; }
   if (f === 'join') { joinText = v; return; }
   if (f === 'zoom') { crop.zoom = +v; placeCrop(); return; }
-  if (f === 'date') T().date = v;
-  else if (f === 'where') T().where = v.trim();
+  if (f === 'where') T().where = v.trim();
   else if (f === 'team') T().teams.find(t => t.id === el.dataset.id).name = v.trim();
   else if (!f || !v.trim()) return;
   else if (f === 'name') P(el.dataset.id).name = v.trim();
@@ -824,6 +1038,7 @@ document.addEventListener('input', e => {
   save(); render();
 });
 $('#photoInput').addEventListener('change', e => e.target.files[0] && takePhoto(e.target.files[0]));
+$('#picsInput').addEventListener('change', e => e.target.files.length && addPics([...e.target.files]));
 $('#restoreInput').addEventListener('change', async e => {
   try { incoming = JSON.parse(await e.target.files[0].text()); if (!validBackup(incoming)) throw 0; openSheet(restoreSheet); } catch { toast("That isn't a Dumpster Battle backup"); }
 });
@@ -839,7 +1054,7 @@ $('#restoreInput').addEventListener('change', async e => {
   try {
     S = await DB.get('state');
     for (const k of await DB.keys()) if (k.startsWith('photo:')) {
-      const id = k.slice(6); if (S?.people[id]) photos[id] = await DB.get(k); else await DB.del(k);
+      const id = k.slice(6); if (S?.people[id] || S?.tours.some(t => t.pics?.[id])) photos[id] = await DB.get(k); else await DB.del(k);
     }
   } catch { setTimeout(() => toast("This browser won't keep your changes"), 400); }
   if (S) migrate(S);
@@ -850,7 +1065,7 @@ $('#restoreInput').addEventListener('change', async e => {
     data(m) { load(m); last = encode(S); store(); redraw(); },
     photos: () => photos,
     uploaded(id) { delete photos[id].dirty; DB.set('photo:' + id, photos[id]).catch(() => {}); },
-    wanted: () => Object.values(S.people).filter(p => p.ph && photos[p.id]?.at !== p.ph && !photos[p.id]?.dirty).map(p => p.id),
+    wanted: () => [...Object.values(S.people).map(p => [p.id, p.ph]), ...S.tours.flatMap(t => Object.entries(t.pics || {}))].filter(([i, at]) => at && photos[i]?.at !== at && !photos[i]?.dirty).map(x => x[0]),
     async photo(id, rec) { photos[id] = rec; await DB.set('photo:' + id, rec).catch(() => {}); redraw(); },
   };
   render();
