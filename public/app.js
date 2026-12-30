@@ -565,13 +565,14 @@ const head = (t, done = sheets.length > 1 ? 'Back' : 'Done') => `<div class="sh"
 let lastFocus;
 function openSheet(fn) {
   if (!sheets.length) lastFocus = document.activeElement;
+  if (sheets.length) sheets.at(-1).y = $('#sheetBody').scrollTop;
   cal = null; sheets.push(fn); drawSheet(); $('#sheetBody').scrollTop = 0;
   document.body.classList.add('sheeton'); $('#sheet').style.transform = ''; $('#sheet').focus({ preventScroll: true });
 }
 function closeSheet(all) {
   document.activeElement?.blur?.(); cal = null;
   sheets = all ? [] : sheets.slice(0, -1);
-  if (sheets.length) drawSheet(); else { document.body.classList.remove('sheeton'); $('#sheet').style.transform = ''; lastFocus?.focus?.({ preventScroll: true }); }
+  if (sheets.length) { drawSheet(); $('#sheetBody').scrollTop = sheets.at(-1).y || 0; } else { document.body.classList.remove('sheeton'); $('#sheet').style.transform = ''; lastFocus?.focus?.({ preventScroll: true }); }
 }
 function drawSheet() { if (sheets.length) $('#sheetBody').innerHTML = sheets.at(-1)(); }
 const chips = (a, id, on) => `<div class="wrap">${T().positions.map(p => `<button class="chip ${on(p.id) ? 'on' : ''}" aria-pressed="${!!on(p.id)}" data-a="${a}" data-id="${id}" data-s="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`;
@@ -580,7 +581,7 @@ const personSheet = id => () => {
   const p = P(id); if (!p) return head('Removed');
   const e = T().entries[id];
   return head(e ? T().name : 'Person') + `<div class="face"><button data-a="photo" data-id="${id}" aria-label="Choose photo">${face(id)}</button><div><button class="text" data-a="photo" data-id="${id}">${photos[id] ? 'Change photo' : 'Add a photo'}</button>${photos[id] ? `<br><button class="text" data-a="recrop" data-id="${id}">Adjust crop</button>` : ''}</div></div>
-    <label class="lab" for="pname">Name</label><input id="pname" data-f="name" data-id="${id}" value="${esc(p.name)}" autocomplete="off" autocapitalize="words">
+    <label class="lab" for="pname">Name</label><input id="pname" data-f="name" data-id="${id}" value="${esc(p.name)}" autocomplete="off" autocapitalize="words">${named(p.name).length > 1 ? `<p class="note" style="margin-top:7px">Someone else is also named ${esc(p.name)}. A photo, nickname or middle initial helps tell them apart.</p>` : ''}
     ${e ? `<span class="lab">Coming?</span><div class="seg">${Object.entries(STATUS).map(([k, l]) => `<button class="${e.status === k ? 'on is-' + k : ''}" aria-pressed="${e.status === k}" data-a="status" data-id="${id}" data-s="${k}">${k === 'todo' ? '' : svg(MARK[k], 16, k === 'asked' ? 2.2 : 3)}${l}</button>`).join('')}</div>` : ''}
     <span class="lab">${e ? 'Playing' : 'Main position'}</span>${chips('pos', id, x => (e ? e.pos : p.pos) === x)}
     <span class="lab">Can also play</span>${chips('also', id, x => (p.also || []).includes(x))}<label class="lab" for="pmemo">Committee notes</label><textarea id="pmemo" data-f="memo" data-id="${id}" rows="3" maxlength="4000" placeholder="Anything worth knowing">${esc(p.memo)}</textarea><p class="note" style="margin-top:6px">Only the committee sees these.</p>${careerOf(id)}
@@ -597,14 +598,18 @@ function addList() {
   const ids = Object.keys(S.people).filter(i => !t.entries[i] && P(i).name.toLowerCase().includes(q) && (q || !add.pos || P(i).pos === add.pos || !P(i).pos || (P(i).also || []).includes(add.pos))).sort(byName);
   const exact = Object.keys(S.people).find(i => P(i).name.toLowerCase() === q);
   return `${q && !exact ? `<button class="cta" style="margin-top:16px" data-a="addNew">Add “${esc(add.q.trim())}”</button>` : ''}${q && exact && t.entries[exact] ? `<p class="note" style="margin-top:14px">${esc(P(exact).name)} is already on the list.</p>` : ''}
-    ${ids.length ? `<span class="lab">People you've added before</span>${ids.map(i => `<button class="row" data-a="addOld" data-id="${i}">${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc(posOf(P(i).pos)?.name || '')}</span></span><span class="btn link" style="line-height:36px">Add</span></button>`).join('')}` : ''}
+    ${ids.length ? `<span class="lab">People you've added before</span>${ids.map(i => `<button class="row" data-a="addOld" data-id="${i}">${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc(about(i))}</span></span><span class="btn link" style="line-height:36px">Add</span></button>`).join('')}` : ''}
+    ${q && exact ? `<button class="text" style="margin-top:10px" data-a="addTwin">Add a different ${esc(P(exact).name)}</button>` : ''}
     ${q ? '' : `<button class="text" style="margin-top:14px" data-a="paste">Paste a whole list</button>`}`;
 }
 function enlist(id, pos, status = 'todo') { const p = P(id); if (pos && !p.pos) p.pos = pos; T().entries[id] ||= { pos: pos || p.pos || null, status }; }
-function person(name, pos) {
-  const n = name.trim(), old = Object.keys(S.people).find(i => P(i).name.toLowerCase() === n.toLowerCase());
-  if (old) return old; const id = uid(); S.people[id] = { id, name: n, pos: pos || null, also: [] }; return id;
-}
+// Everyone has their own id, so two people can share a name. Pasted text only has names: `first` says who to prefer.
+const named = n => Object.keys(S.people).filter(i => P(i).name.trim().toLowerCase() === n.trim().toLowerCase());
+function newOne(name, pos) { const id = uid(); S.people[id] = { id, name: name.trim(), pos: pos || null, also: [] }; return id; }
+function person(name, pos, first = () => false) { const l = named(name); return l.find(first) || l[0] || newOne(name, pos); }
+const twinNote = names => { const l = [...new Set(names.filter(n => named(n).length > 1))]; return l.length ? `<p class="note" style="margin-top:14px">More than one player is named ${esc(l.join(' or '))}. Check that the right one was added.</p>` : ''; };
+const lastPlayed = id => past().find(t => within(t, () => placed()[id]))?.name.replace('Dumpster Battle ', '');
+const about = id => { const v = named(P(id).name).length > 1 && lastPlayed(id); return [POSITIONS.find(p => p.id === P(id).pos)?.name || posOf(P(id).pos)?.name, v ? 'last played ' + v : ''].filter(Boolean).join(', '); };
 
 /* paste from the shared note */
 let pasted = '';
@@ -701,17 +706,18 @@ function parseTeams(text) {
   }
   return teams.filter(t => t.players.length);
 }
-function buildPast(name, teams) {
+function buildPast(name, teams, first) {
   const t = newTour(name), most = r => Math.max(0, ...teams.map(x => x.players.filter(p => r.includes(p.role)).length));
   const op = most(['op']), oh = most(['oh', 'h']), n = { s: most(['s']), h: oh || op ? oh + 1 : 0, mb: most(['mb']), l: most(['l']), p: Math.max(0, ...teams.map(x => x.players.filter(p => !p.role).length + Math.max(0, x.players.filter(p => p.role === 'op').length - 1))) };
   t.positions = [...POSITIONS, { id: 'p', name: 'Player' }].filter(p => n[p.id]).map(p => ({ id: p.id, name: p.name, n: Math.min(12, n[p.id]) }));
+  if (!t.positions.length) t.positions = structuredClone(POSITIONS);
   t.done = true; t.entries = {}; t.lineup = {};
   t.teams = teams.map((x, i) => {
     const id = uid(), l = t.lineup[id] = {}, c = {};
     for (const p of x.players) {
       let r = p.role === 'h' ? 'oh' : p.role || 'p'; if (r === 'op' && l['op:0']) r = 'p';
       if (r === 'oh' && n.h === 1) r = 'op'; const pos = r === 'oh' || r === 'op' ? 'h' : r, k = c[r] || 0; c[r] = k + 1;
-      const who = person(p.name, pos === 'p' ? null : pos); l[r + ':' + k] = who; t.entries[who] = { pos: pos === 'p' ? P(who).pos : pos, status: 'yes' };
+      const who = person(p.name, pos === 'p' ? null : pos, first); l[r + ':' + k] = who; t.entries[who] = { pos: pos === 'p' ? P(who).pos : pos, status: 'yes' };
     }
     return { id, name: /^team \d+$/i.test(x.name) ? '' : x.name, k: i % 8 };
   });
@@ -721,25 +727,81 @@ function buildPast(name, teams) {
 let mend = { id: null, text: '' };
 const oldTitle = (x, i) => 'Team ' + (i + 1);
 const teamsAsText = t => within(t, () => t.teams.map((x, i) => [x, i]).filter(([x]) => teamPlayers(x).length).map(([x, i]) => oldTitle(x, i) + '\n' + teamPlayers(x).map(s => P(s.id).name + (findPos(s.role, POSITIONS) ? ', ' + s.role.toLowerCase() : '')).join('\n')).join('\n\n'));
-const mendSheet = () => head('Edit teams', 'Cancel') + `<textarea id="mendText" data-f="mend" rows="14" aria-label="Teams">${esc(mend.text)}</textarea><div id="mendOut">${mendOut()}</div>`;
+const mendTextSheet = () => head('Edit as text', 'Cancel') + `<textarea id="mendText" data-f="mend" rows="14" aria-label="Teams">${esc(mend.text)}</textarea><div id="mendOut">${mendOut()}</div>`;
 const mendOut = () => { const l = parseTeams(mend.text); return `<button class="cta" style="margin:14px 0 8px" data-a="saveMend" ${l.length ? '' : 'disabled'}>Save ${plural(l.length, 'team')}</button><p class="note">One name per line, with a blank line between teams. Placings, scores and photos stay as they are.</p>${freshNames(l)}`; };
 function mendTeams(t, list) {
-  const n = buildPast(t.name, list), left = new Map(t.teams.map((x, i) => [x, oldTitle(x, i).toLowerCase()])), was = [], lineup = {};
+  const on = within(t, placed), n = buildPast(t.name, list, i => on[i]), left = new Map(t.teams.map((x, i) => [x, oldTitle(x, i).toLowerCase()])), was = [], lineup = {};
   // keep each team's own placing and games: by its title first, then by where it stood
   list.forEach((x, i) => { const o = [...left].find(([, name]) => name === (x.name || '').toLowerCase())?.[0]; if (o) { was[i] = o; left.delete(o); } });
   list.forEach((x, i) => { if (!was[i] && left.has(t.teams[i])) { was[i] = t.teams[i]; left.delete(t.teams[i]); } });
   n.teams.forEach((x, i) => { const l = n.lineup[x.id]; if (was[i]) Object.assign(x, was[i], { name: x.name || was[i].name }); lineup[x.id] = l; });
   Object.assign(t, { positions: n.positions, teams: n.teams, lineup, entries: { ...t.entries, ...n.entries } });
 }
+/* the same thing by hand: tap a team, pick people. Works on ids, so names never matter. */
+const ROLES = { s: 'Setter', oh: 'Outside', op: 'Opposite', mb: 'Middle', l: 'Libero' };
+const roleOf = key => key.split(':')[0];
+const homeRole = id => { const p = P(id).pos; return p === 'h' ? 'oh' : ROLES[p] ? p : 'p'; };
+// An open spot on that team, making room in the tournament if every spot is taken.
+function spotFor(team, role) {
+  const t = T(), pid = role === 'oh' || role === 'op' ? 'h' : role, open = () => slotsOf().find(s => roleOf(s.key) === role && !t.entries[lineup(team)[s.key]]);
+  let p = t.positions.find(x => x.id === pid);
+  if (!p) { p = { id: pid, name: POSITIONS.find(x => x.id === pid)?.name || 'Player', n: 0 }; t.positions.push(p); const at = x => { const i = POSITIONS.findIndex(y => y.id === x.id); return i < 0 ? 9 : i; }; t.positions.sort((a, b) => at(a) - at(b)); }
+  while (!open() && p.n < 12) { if (role === 'op' && p.n > 1) break; p.n++; }
+  return open()?.key;
+}
+function putOn(id, team, role) { // inside the tournament being edited; says who had to move over
+  const t = T(), l = t.lineup[team.id] ||= {}, had = role === 'op' && t.entries[l['op:0']] && l['op:0'] !== id ? l['op:0'] : null;
+  unassign(id, t); if (had) { delete l['op:0']; const k = spotFor(team, 'oh'); if (k) l[k] = had; }
+  const key = spotFor(team, role) || spotFor(team, 'p'); if (!key) return null;
+  t.entries[id] = { ...t.entries[id], status: 'yes', pos: ROLES[role] ? (role === 'oh' || role === 'op' ? 'h' : role) : t.entries[id]?.pos || P(id).pos || null };
+  l[key] = id; return had;
+}
+const mendSheet = id => () => {
+  const t = tourOf(id); if (!t) return head('Deleted');
+  return within(t, () => {
+    const ids = Object.keys(placed()), twins = new Set(ids.map(i => P(i).name.toLowerCase())).size < ids.length;
+    return head('Edit teams', 'Done') + t.teams.map((x, i) => {
+      const l = teamPlayers(x), idle = !l.length && t.teams.length > 1 && !Object.values(t.games).some(g => g.ta === x.id || g.tb === x.id);
+      return `<section class="mend"><h3>${esc(teamName(x))}<small>${plural(l.length, 'player')}</small></h3>${l.map(s => `<button class="row" data-a="mendWho" data-t="${id}" data-id="${s.id}">${face(s.id)}<span style="flex:1"><span class="nm">${esc(P(s.id).name)}</span><span class="sub">${s.pos.id === 'p' ? '' : esc(s.role)}</span></span><span class="btn link" style="line-height:36px">Edit</span></button>`).join('')}<button class="cta alt" data-a="pickFor" data-t="${id}" data-id="${x.id}">Add players</button>${idle ? `<button class="text red" data-a="dropTeam" data-t="${id}" data-id="${x.id}">Remove this team</button>` : ''}</section>`;
+    }).join('') + `<div style="margin-top:16px">${t.teams.length < 8 ? `<button class="text" data-a="moreTeam" data-id="${id}">Add a team</button><br>` : ''}${ids.length && !twins ? `<button class="text" data-a="mendText" data-id="${id}">Edit as text</button>` : ''}</div>`;
+  });
+};
+const whoSheet = (tid, id) => () => {
+  const t = tourOf(tid); if (!t || !P(id)) return head('Gone');
+  return within(t, () => {
+    const on = placed()[id]; if (!on) return head(P(id).name) + '<p class="note">Not on a team in this one.</p>';
+    const role = roleOf(on.key), all = [...Object.entries(ROLES), ...t.positions.filter(p => !ROLES[p.id] && p.id !== 'h' && p.id !== 'p').map(p => [p.id, p.name]), ['p', 'Not sure']];
+    const chip = (a, v, name, sel) => `<button class="chip ${sel ? 'on' : ''}" aria-pressed="${sel}" data-a="${a}" data-t="${tid}" data-id="${id}" data-s="${esc(v)}">${esc(name)}</button>`;
+    return head(P(id).name) + `<span class="lab">Position</span><div class="wrap">${all.map(([v, n]) => chip('mendRole', v, n, role === v)).join('')}</div>
+      <span class="lab">Team</span><div class="wrap">${t.teams.map(x => chip('mendTeam', x.id, teamName(x), x === on.team)).join('')}</div>
+      <div style="margin-top:20px"><button class="text red" data-a="mendOff" data-t="${tid}" data-id="${id}">Take off this team</button></div>`;
+  });
+};
+let pickQ = '', pickFrom = 'list';
+const pickSheet = (tid, team) => () => {
+  const t = tourOf(tid), x = t?.teams.find(y => y.id === team); if (!x) return head('Gone');
+  const cur = T(), some = !cur.done && Object.keys(cur.entries).length;
+  return head('Add to ' + within(t, () => teamName(x)), 'Done') + `<input id="pickName" data-f="pickq" data-t="${tid}" data-id="${team}" placeholder="Search or type a new name" aria-label="Search players" value="${esc(pickQ)}" autocomplete="off" autocapitalize="words">
+    ${some ? `<div class="seg" style="margin-top:12px">${[['list', cur.name.replace('Dumpster Battle ', '') + ' list'], ['all', 'All players']].map(([k, l]) => `<button class="${pickFrom === k ? 'on' : ''}" aria-pressed="${pickFrom === k}" data-a="pickFrom" data-id="${k}">${esc(l)}</button>`).join('')}</div>` : ''}<div id="pickList">${pickList(tid, team)}</div>`;
+};
+function pickList(tid, team) {
+  const t = tourOf(tid), cur = T(), q = pickQ.trim(), on = within(t, placed), roster = !q && pickFrom === 'list' && !cur.done && Object.keys(cur.entries).length;
+  const ids = (roster ? Object.keys(cur.entries) : Object.keys(S.people)).filter(i => P(i).name.toLowerCase().includes(q.toLowerCase())).sort(byName), same = q && named(q).length;
+  const at = `data-t="${tid}" data-s="${team}"`;
+  return `${q && !same ? `<button class="cta" style="margin-top:14px" data-a="pickNew" ${at}>Add “${esc(q)}” as a new player</button>` : ''}${ids.map(i => {
+    const o = on[i]?.team, here = o?.id === team;
+    return `<button class="row" data-a="pickOne" data-id="${i}" ${at} aria-pressed="${here}">${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc([about(i), o && !here ? 'on ' + within(t, () => teamName(o)) : ''].filter(Boolean).join(', '))}</span></span>${here ? `<span class="got">${svg('<path d="m5 12.500 4.500 4.500L19 7.500"/>', 20, 3)}</span>` : `<span class="btn link" style="line-height:36px">${o ? 'Move' : 'Add'}</span>`}</button>`;
+  }).join('')}${same ? `<button class="text" style="margin-top:10px" data-a="pickNew" ${at}>Add a different ${esc(q)}</button>` : ''}${ids.length || q ? '' : '<p class="note" style="margin-top:14px">No players yet. Type a name to add one.</p>'}`;
+}
 const addPastSheet = () => head('Add a past tournament') + `<label class="lab" for="oldName" style="margin-top:4px">Name</label><input id="oldName" data-f="oldName" value="${esc(old.name)}" autocomplete="off">
   <div class="two"><div><span class="lab">Date</span>${dateField('oldDate', 'old', old.date)}</div><div><label class="lab" for="oldWhere">Place</label><input id="oldWhere" data-f="oldWhere" value="${esc(old.where)}" autocomplete="off" autocapitalize="words"></div></div>${calBox('old', old.date)}${venuePick(null, old.where, 'old')}
   <label class="lab" for="oldText">Teams</label><textarea id="oldText" data-f="oldText" rows="9" placeholder="Team Marcus&#10;Marcus, setter&#10;Jordan&#10;Kelsey&#10;&#10;Team Priya&#10;Priya&#10;Lucas">${esc(old.text)}</textarea><div id="oldOut">${oldOut()}</div>`;
 const freshNames = l => {
   const fresh = l.flatMap(t => t.players).filter(p => !Object.values(S.people).some(x => x.name.toLowerCase() === p.name.toLowerCase()));
-  return fresh.length ? `<p class="note" style="margin-top:14px">New to the app: ${esc(fresh.map(p => p.name).join(', '))}. Check the spelling if they should already be here.</p>` : '';
+  return (fresh.length ? `<p class="note" style="margin-top:14px">New to the app: ${esc(fresh.map(p => p.name).join(', '))}. Check the spelling if they should already be here.</p>` : '') + twinNote(l.flatMap(t => t.players).map(p => p.name));
 };
 function oldOut() {
-  const l = parseTeams(old.text); if (!l.length) return `<p class="note" style="margin-top:12px">Put each name on its own line, with a blank line between teams. Positions are optional. Spell names the way they are in the app so they count as the same person.</p>`;
+  const l = parseTeams(old.text); if (!l.length) return `<p class="note" style="margin-top:12px">Put each name on its own line, with a blank line between teams. Positions are optional. Spell names the way they are in the app so they count as the same person.</p><button class="cta alt" style="margin-top:14px" data-a="startPast">Pick players instead</button>`;
   return `<button class="cta" style="margin:14px 0 4px" data-a="savePast">Save ${plural(l.length, 'team')}</button>${l.map((t, i) => `<span class="lab">${esc(t.name || 'Team ' + (i + 1))}, ${t.players.length}</span><p>${t.players.map(p => esc(p.name)).join(', ')}</p>`).join('')}${freshNames(l)}`;
 }
 const ALIAS = { s: ['set'], h: ['h', 'hit', 'pin', 'oh', 'outside', 'outside hitter', 'left', 'left side', 'op', 'opp', 'oppo', 'opposite', 'opposite hitter', 'rs', 'right side', 'right', 'outsides and opposites', 'outside opposite', 'outsides opposite', 'oh opp'], mb: ['m', 'mb', 'mid', 'middle blocker', 'middle hitter'], l: ['lib', 'ds', 'defensive specialist'] };
@@ -779,7 +841,7 @@ const pasteSheet = () => head('Paste a list') + `<textarea id="pasteText" data-f
 function pasteOut() {
   const l = parseList(pasted);
   if (!l.length) return `<p class="note" style="margin-top:12px">Put each name on its own line under its position. Marks next to a name count: ✉️ asked, ✅ yes, ❌ no.</p>`;
-  return `<button class="cta" style="margin:14px 0" data-a="doPaste">Add ${l.length === 1 ? '1 person' : l.length + ' people'}</button>` +
+  return `<button class="cta" style="margin:14px 0" data-a="doPaste">Add ${l.length === 1 ? '1 person' : l.length + ' people'}</button>` + twinNote(l.map(p => p.name)) +
     [...T().positions.map(p => p.id), null].map(p => { const g = l.filter(x => x.pos === p); return g.length ? `<span class="lab">${p ? esc(posName(p)) : 'No position yet'}, ${g.length}</span><p>${g.map(x => esc(x.name) + (x.status === 'todo' ? '' : ` (${STATUS[x.status].toLowerCase()})`)).join(', ')}</p>` : ''; }).join('');
 }
 
@@ -997,6 +1059,7 @@ const A = {
   add(d) { add = { q: '', pos: d.id || null }; openSheet(addSheet); },
   addPos(d) { add.pos = add.pos === d.s ? null : d.s; $('#addPos').innerHTML = addPos(); $('#addList').innerHTML = addList(); },
   addNew() { const n = add.q.trim(); if (!n) return; const id = person(n, add.pos); if (T().entries[id]) return; add.q = ''; change(() => enlist(id, add.pos)); toast(n + ' added'); $('#addName').focus(); },
+  addTwin() { const n = add.q.trim(); if (!n) return; add.q = ''; change(() => enlist(newOne(n, add.pos), add.pos), 'Another ' + n + ' added'); },
   addOld(d) { add.q = ''; change(() => enlist(d.id, add.pos)); toast(P(d.id).name + ' added'); },
   paste() { pasted = ''; openSheet(pasteSheet); $('#pasteText').focus(); },
   doPaste() {
@@ -1089,7 +1152,26 @@ const A = {
   pairs() { openSheet(pairsSheet); },
   addPast() { const have = new Set(S.tours.map(verOf)); let v = Math.max(1, verOf(T()) - 1); while (v > 1 && have.has(v)) v--; old = { name: 'Dumpster Battle v' + v, text: '', date: '', where: '' }; openSheet(addPastSheet); },
   savePast() { const l = parseTeams(old.text); const t = buildPast(old.name.trim() || 'Past tournament', l); t.date = old.date; t.where = old.where.trim(); closeSheet(); change(() => S.tours.push(t), `${t.name} saved`); openSheet(resultSheet(t.id)); },
-  mendPast(d) { mend = { id: d.id, text: teamsAsText(tourOf(d.id)) }; openSheet(mendSheet); },
+  startPast() {
+    const t = buildPast(old.name.trim() || 'Past tournament', [1, 2, 3, 4].map(() => ({ name: '', players: [] }))); t.date = old.date; t.where = old.where.trim();
+    closeSheet(); change(() => S.tours.push(t), `${t.name} saved`); openSheet(pastSheet(t.id)); openSheet(mendSheet(t.id));
+  },
+  mendPast(d) { openSheet(mendSheet(d.id)); },
+  mendText(d) { mend = { id: d.id, text: teamsAsText(tourOf(d.id)) }; openSheet(mendTextSheet); },
+  mendWho(d) { openSheet(whoSheet(d.t, d.id)); },
+  mendRole(d) { const t = tourOf(d.t); let had; change(() => within(t, () => { const on = placed()[d.id]; if (on && roleOf(on.key) !== d.s) had = putOn(d.id, on.team, d.s); })); if (had) toast(`${P(had).name} moved to outside`); },
+  mendTeam(d) { const t = tourOf(d.t); change(() => within(t, () => { const on = placed()[d.id], x = t.teams.find(y => y.id === d.s), r = on && roleOf(on.key); if (on && x && on.team !== x) putOn(d.id, x, r === 'op' && t.entries[lineup(x)['op:0']] ? 'oh' : r); })); },
+  mendOff(d) { closeSheet(); change(() => unassign(d.id, tourOf(d.t)), `${P(d.id).name} is off the team`); },
+  pickFor(d) { pickQ = ''; if (T().done || !Object.keys(T().entries).length) pickFrom = 'all'; openSheet(pickSheet(d.t, d.id)); },
+  pickFrom(d) { pickFrom = d.id; pickQ = ''; drawSheet(); },
+  pickOne(d) {
+    const t = tourOf(d.t), was = within(t, placed)[d.id], x = t.teams.find(y => y.id === d.s); if (!x) return; pickQ = '';
+    if (was?.team === x) return change(() => unassign(d.id, t));
+    change(() => within(t, () => putOn(d.id, x, homeRole(d.id))), was ? `${P(d.id).name} moved from ${within(t, () => teamName(was.team))}` : '');
+  },
+  pickNew(d) { const n = pickQ.trim(), t = tourOf(d.t), x = t?.teams.find(y => y.id === d.s); if (!n || !x) return; pickQ = ''; change(() => within(t, () => putOn(newOne(n), x, 'p')), n + ' added'); },
+  moreTeam(d) { const t = tourOf(d.id); if (t.teams.length < 8) change(() => t.teams.push({ id: uid(), name: '', k: t.teams.length % 8 })); },
+  dropTeam(d) { const t = tourOf(d.t); change(() => { t.teams = t.teams.filter(x => x.id !== d.id); delete t.lineup[d.id]; }, 'Team removed'); },
   saveMend() { const l = parseTeams(mend.text), t = tourOf(mend.id); closeSheet(); if (t && l.length) change(() => mendTeams(t, l), 'Teams updated'); },
   sharePast(d) { const t = S.tours.find(x => x.id === d.id); shareText(within(t, () => [t.name, shortDate(t.date), t.where].filter(Boolean).join('\n') + '\n\n' + t.teams.filter(x => teamPlayers(x).length).map(teamText).join('\n\n').replace(/^Player: /gm, ''))); },
   reopen(d) { closeSheet(true); change(() => { delete S.tours.find(t => t.id === d.id).done; S.cur = d.id; ui.team = -1; }, 'Back to planning'); },
@@ -1150,6 +1232,7 @@ document.addEventListener('input', e => {
   if (f === 'paste') { pasted = v; $('#pasteOut').innerHTML = pasteOut(); return; }
   if (f === 'oldName') { old.name = v; return; }
   if (f === 'oldText') { old.text = v; $('#oldOut').innerHTML = oldOut(); return; }
+  if (f === 'pickq') { pickQ = v; $('#pickList').innerHTML = pickList(el.dataset.t, el.dataset.id); return; }
   if (f === 'mend') { mend.text = v; $('#mendOut').innerHTML = mendOut(); return; }
   if (f === 'oldWhere') { old.where = v; return; }
   if (f === 'pastWhere' || f === 'pastCom' || (f === 'pastName' && v.trim())) { const t = S.tours.find(x => x.id === el.dataset.id); if (f === 'pastWhere') t.where = v.trim(); else if (f === 'pastCom') t.com = v.trim(); else t.name = v.trim(); save(); return; }

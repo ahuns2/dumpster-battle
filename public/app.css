@@ -231,3 +231,5 @@ input[type=range]{-webkit-appearance:auto;appearance:auto;background:none;paddin
 #toast{position:fixed;left:18px;right:18px;max-width:584px;margin:auto;bottom:calc(env(safe-area-inset-bottom) + 72px);background:#2a2a2f;color:#f3f2f0;border-radius:14px;padding:4px 8px 4px 16px;min-height:50px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .18s;z-index:9}
 #toast.on{opacity:1;pointer-events:auto}#toast button{color:#ff8a45;font-weight:650;min-height:42px;padding:0 10px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.mend{padding:16px 0 14px;border-bottom:1px solid var(--line)}.mend h3{display:flex;align-items:baseline;justify-content:space-between;margin:0 0 2px;font-size:18px;font-weight:680}.mend h3 small{font:450 14px -apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,sans-serif;color:var(--mute)}.mend .cta{margin-top:10px}.got{color:var(--link);width:36px;display:grid;place-items:center}
