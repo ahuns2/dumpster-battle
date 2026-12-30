@@ -1,5 +1,5 @@
 // Network first, so updates show up right away; the saved copy is used offline.
-const C = 'dumpster-5';
+const C = 'dumpster-6';
 const FILES = ['./', 'app.css', 'app.js', 'config.js', 'art.js', 'sync.js', 'archivo.woff2', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(FILES))); });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));

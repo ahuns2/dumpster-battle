@@ -126,6 +126,11 @@ svg{display:block}
 .handle{flex:none;width:44px;height:52px;display:grid;place-items:center;color:var(--mute);touch-action:none;cursor:grab}.handle:active{opacity:1}
 .lift{z-index:3;background:var(--sheet);box-shadow:0 4px 18px #0003;border-color:transparent}
 
+.duo{flex:none;display:flex}.duo .av+.av{margin-left:-14px;box-shadow:0 0 0 2px var(--sheet)}
+.old{padding:14px 0 4px;border-bottom:1px solid var(--line)}.old h3{margin:0 0 9px;display:flex;align-items:center;gap:7px;font-size:17px;font-weight:680}.old h3 svg{color:var(--t);--e:var(--sheet)}
+.old>div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 6px}.old>div>span{text-align:center;font-size:14px}.old .av{margin:0 auto 4px}.old small{display:block;font-size:13px;color:var(--mute)}
+.pool .note{font-size:14px}
+
 /* people */
 .search{margin:8px 0 4px}
 .faces{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 12px;padding:18px}
