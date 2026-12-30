@@ -505,7 +505,7 @@ async function addPics(files) {
 
 /* ---------- the player page: same drawings, nothing to edit ---------- */
 let me = null; try { me = localStorage.getItem('me'); } catch {}
-const CAN = ['tab', 'playTab', 'person', 'past', 'close', 'standBy', 'career', 'pairs', 'me', 'theme'];
+const CAN = ['tab', 'playTab', 'person', 'past', 'close', 'standBy', 'career', 'fold', 'pairs', 'me', 'theme'];
 const teamCards = () => T().teams.map(x => { const l = teamPlayers(x); return l.length ? `<section class="old" style="--t:${KINDS[x.k].bg}"><h3>${T().done ? '' : emblem(x.k, 20)}<span style="flex:1">${esc(teamName(x))}</span>${x.f === 1 ? `<span class="won">${svg(CUP, 17, 2)}Winner</span>` : x.f ? `<span class="note">${nth(x.f)}</span>` : ''}</h3><div>${l.map(s => `<button data-a="person" data-id="${s.id}">${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small></button>`).join('')}</div></section>` : ''; }).join('') || '<p class="note">No teams yet.</p>';
 const playerHead = (title, sub = '') => `<header class="top"><div class="bar"><h1 class="title">${esc(title)}</h1></div>${sub}${Sync.state === 'waiting' ? '<p class="note">No connection. Showing the last update.</p>' : ''}</header>`;
 function myGame() {
@@ -646,9 +646,12 @@ const recordOf = id => {
   return `<span class="lab">Record</span><div class="rec"><span><b>${r.wins}</b>${r.wins === 1 ? 'win' : 'wins'}</span><span><b>${r.avg.toFixed(1)}</b>average finish</span><span><b>${r.list.length}</b>${r.list.length === 1 ? 'tournament' : 'tournaments'}</span></div>`;
 };
 // Everyone on their team, for each past tournament they played in.
-const teamsOf = id => past().map(t => within(t, () => {
-  const x = placed()[id]?.team; if (!x) return '';
-  return `<section class="old" style="--t:${KINDS[x.k].bg}"><h3><span style="flex:1"><span class="nm">${esc(t.name)} Team</span><small>${esc(shortDate(t.date))}</small></span>${x.f ? `<span class="${x.f === 1 ? 'won' : 'note'}">${x.f === 1 ? svg(CUP, 17, 2) : ''}${nth(x.f)}</span>` : ''}</h3><div>${teamPlayers(x).map(s => { const b = `${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small>`; return s.id === id ? `<span class="self">${b}</span>` : `<button data-a="person" data-id="${s.id}">${b}</button>`; }).join('')}</div></section>`;
+// The newest one starts open and the rest closed, until someone taps them.
+const folds = {};
+const numberOf = t => t.name.match(/\bv\.?\s*(\d{1,3})\b/i)?.[1] || t.name.match(/(\d{1,3})\s*$/)?.[1];
+const teamsOf = id => past().filter(t => within(t, () => placed()[id])).map((t, i) => within(t, () => {
+  const x = placed()[id].team, open = folds[t.id] ?? i === 0, n = numberOf(t);
+  return `<section class="old fold"><h3><button data-a="fold" data-id="${t.id}" aria-expanded="${open}"><span class="no-v" aria-hidden="true">${n || svg(CUP, 20, 2)}</span><span style="flex:1"><span class="nm">${esc(t.name)} Team</span><small>${esc(shortDate(t.date))}</small></span>${x.f ? `<span class="${x.f === 1 ? 'won' : 'note'}">${x.f === 1 ? svg(CUP, 17, 2) : ''}${nth(x.f)}</span>` : ''}${svg('<path d="m7 10 5 5 5-5"/>', 18, 2)}</button></h3><div ${open ? '' : 'hidden'}>${teamPlayers(x).map(s => { const b = `${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small>`; return s.id === id ? `<span class="self">${b}</span>` : `<button data-a="person" data-id="${s.id}">${b}</button>`; }).join('')}</div></section>`;
 })).join('');
 const matesOf = id => {
   const l = Object.entries(together().with[id] || {}).sort((a, b) => b[1] - a[1] || byName(a[0], b[0]));
@@ -1075,6 +1078,10 @@ const A = {
   },
   place1(d) { change(() => { const x = S.tours.find(t => t.id === d.t).teams.find(x => x.id === d.id); if (x.f === +d.s) delete x.f; else x.f = +d.s; }); },
   venue(d) { if (d.id === 'old') { old.where = d.s; return drawSheet(); } change(() => { S.tours.find(t => t.id === d.id).where = d.s; }); },
+  fold(d) {
+    const b = $(`#sheetBody [data-a=fold][data-id="${d.id}"]`), on = b.getAttribute('aria-expanded') !== 'true';
+    folds[d.id] = on; b.setAttribute('aria-expanded', on); b.closest('.fold').querySelector('div').hidden = !on;
+  },
   career(d) { careerTab = d.id; drawSheet(); },
   standings() { openSheet(standSheet); },
   standBy(d) { standBy = d.id; if (WATCH) render(); else drawSheet(); },
