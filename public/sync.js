@@ -44,7 +44,7 @@ function decode(m) {
     for (const [i, n] of Object.entries(v.notes || {})) if (okId(i) && typeof n?.text === 'string') notes[i] = { id: i, text: n.text.slice(0, 4000), at: Number(n.at) || 0 };
     for (const [i, at] of Object.entries(v.pics || {})) if (okId(i) && Number.isSafeInteger(at)) pics[i] = at;
     return { games, notes, pics, ...(v.bo === 1 ? { bo: 1 } : {}), ...(v.pub === true ? { pub: true } : {}), ...(v.name === 'Dumpster Battle' ? { name: 'Dumpster Battle v7' } : {}), ...(v.done === true ? { done: true } : {}), o: Number(v.o) || 0, date: /^\d{4}-\d\d-\d\d$/.test(v.date) ? v.date : '', where: typeof v.where === 'string' ? v.where.slice(0, 80) : '', com: typeof v.com === 'string' ? v.com.slice(0, 200) : '', entries, lineup,
-      positions: list(v.positions, p => ({ n: Math.max(0, Math.min(12, p.n | 0)) })), teams: list(v.teams, x => ({ k: (x.k | 0) & 3, ...(Number.isInteger(x.f) && x.f > 0 && x.f < 13 ? { f: x.f } : {}), ...(Number.isInteger(x.sd) && x.sd > 0 && x.sd < 9 ? { sd: x.sd } : {}) }), true) };
+      positions: list(v.positions, p => ({ n: Math.max(0, Math.min(12, p.n | 0)) })), teams: list(v.teams, x => ({ k: (x.k | 0) & 7, ...(Number.isInteger(x.f) && x.f > 0 && x.f < 13 ? { f: x.f } : {}), ...(Number.isInteger(x.sd) && x.sd > 0 && x.sd < 9 ? { sd: x.sd } : {}) }), true) };
   }).filter(t => t.positions.length && t.teams.length);
   return { people, tours };
 }

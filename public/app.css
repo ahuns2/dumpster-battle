@@ -1,6 +1,7 @@
 @font-face{font-family:Archivo;src:url(archivo.woff2) format('woff2');font-weight:100 900;font-stretch:62% 125%;font-display:swap}
 :root{color-scheme:light dark;--orange:#f26a1b;
---yes:light-dark(#1b7a43,#49c27c);--ask:light-dark(#2563c4,#6ea8ff);--no:light-dark(#bf2a30,#f0605f);--onmk:light-dark(#fff,#0d0d0f);--bg:light-dark(#fff,#0d0d0f);--ink:light-dark(#131316,#f3f2f0);--mute:light-dark(#66656d,#9b9aa1);--line:light-dark(#e7e6e9,#26262a);--fill:light-dark(#f2f1f3,#1b1b1f);--sheet:light-dark(#fff,#151518);--link:light-dark(#b5450a,#ff8a45);--red:light-dark(#bf2a30,#ff7a78);--av:light-dark(#e4e3e7,#26262b);--avt:light-dark(#5b5a62,#b9b8bf);--dot:light-dark(#dcdbdf,#34343a);--edge:light-dark(#c9c8ce,#3a3a40);--on:light-dark(#fff,#3a3a41);--tab:light-dark(#e2e1e6,#29292e);--court:light-dark(#f8f7f8,#17171a);--rule:light-dark(#bdbcc3,#4a4a51);--off:light-dark(#cfced4,#3a3a41);--a1:light-dark(#eae9ec,#222226);--a2:light-dark(#dedde2,#2b2b30);--k0:light-dark(#cf4f08,#f26a1b);--k1:light-dark(#c62f36,#e5484d);--k2:light-dark(#5d6973,#a9b4bd);--k3:light-dark(#6f4bb8,#a585e0)}
+--t1:light-dark(#d95f00,#ff8a24);--t2:light-dark(#c01f35,#f2384e);--t3:light-dark(#1f5fc6,#4f94ff);--t4:light-dark(#1b7a43,#3fbf74);--t5:light-dark(#6f4bb8,#a585e0);--t6:light-dark(#8a6a00,#f2c230);--t7:light-dark(#0b7480,#35c2cf);--t8:light-dark(#b8327f,#f277b6);
+--yes:light-dark(#1b7a43,#49c27c);--ask:light-dark(#2563c4,#6ea8ff);--no:light-dark(#bf2a30,#f0605f);--onmk:light-dark(#fff,#0d0d0f);--bg:light-dark(#fff,#0d0d0f);--ink:light-dark(#131316,#f3f2f0);--mute:light-dark(#66656d,#9b9aa1);--line:light-dark(#e7e6e9,#26262a);--fill:light-dark(#f2f1f3,#1b1b1f);--sheet:light-dark(#fff,#151518);--link:light-dark(#b5450a,#ff8a45);--red:light-dark(#bf2a30,#ff7a78);--av:light-dark(#e4e3e7,#26262b);--avt:light-dark(#5b5a62,#b9b8bf);--dot:light-dark(#dcdbdf,#34343a);--edge:light-dark(#c9c8ce,#3a3a40);--on:light-dark(#fff,#3a3a41);--tab:light-dark(#e2e1e6,#29292e);--court:light-dark(#f8f7f8,#17171a);--rule:light-dark(#bdbcc3,#4a4a51);--off:light-dark(#cfced4,#3a3a41);--a1:light-dark(#eae9ec,#222226);--a2:light-dark(#dedde2,#2b2b30);--k0:light-dark(#cf4f08,#f26a1b);--k1:light-dark(#c62f36,#e5484d)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
@@ -97,7 +98,7 @@ button.row{padding:7px 0}
 /* teams */
 .teambar{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:14px}
 .teambar button{flex:1 0 64px;color:var(--mute);text-align:center;padding:9px 4px 8px;border-radius:13px;background:var(--fill);font-size:15px;font-weight:600}
-.teambar svg{margin:0 auto 4px;--e:var(--fill)}
+.teambar button+button svg{color:var(--t)}.teambar svg{margin:0 auto 4px;--e:var(--fill)}
 .teambar button.on{color:var(--ink);background:var(--tab)}.teambar .on svg{color:var(--t);--e:var(--tab)}
 .teambar small{display:block;font-size:13px;font-weight:450;color:var(--mute)}
 .teambar .nm{padding:0 2px}
@@ -113,7 +114,7 @@ button.row{padding:7px 0}
 .side{display:flex;flex-wrap:wrap;justify-content:center;gap:12px 6px;padding-top:18px}
 .side{align-items:center}.side .slot,.mark{width:31%}.mark{display:grid;place-items:center;color:var(--t);--e:var(--bg)}
 .ready{display:flex;align-items:center;gap:5px;font:650 16px Archivo,sans-serif}
-.kinds{display:flex;gap:8px}.kinds button{flex:1;height:58px;border-radius:13px;display:grid;place-items:center;color:var(--mute);background:var(--fill);--e:var(--fill)}.kinds .on{color:var(--t);box-shadow:inset 0 0 0 2px var(--t)}
+.kinds{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.kinds button{height:58px;border-radius:13px;display:grid;place-items:center;color:var(--t);background:var(--fill);--e:var(--fill)}.kinds .on{box-shadow:inset 0 0 0 2px var(--t)}
 .tools{display:flex;gap:10px;padding:16px 18px 0}
 .tools .cta{margin:0;width:auto;flex:1 1 auto;padding:0 10px;white-space:nowrap}
 .tray{display:flex;gap:14px;overflow-x:auto;scrollbar-width:none;padding:8px 18px 4px;margin:0 -18px}

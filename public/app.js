@@ -44,7 +44,7 @@ const STATUS = { todo: 'To ask', asked: 'Asked', yes: 'Yes', no: 'No' };
 const newTour = (name, from) => ({
   id: uid(), name, date: '', where: '', com: from?.com || '', o: -Date.now() / 1000 | 0,
   positions: structuredClone(from?.positions || POSITIONS),
-  teams: (from?.teams || [1, 2, 3, 4]).map((_, i) => ({ id: uid(), name: '', k: i % 4 })),
+  teams: (from?.teams || [1, 2, 3, 4]).map((_, i) => ({ id: uid(), name: '', k: i % 8 })),
   entries: {}, lineup: {}, games: {}, notes: {}, pics: {}, ...(from?.bo === 1 ? { bo: 1 } : {}),
 });
 let S = null;                 // the whole plan
@@ -709,7 +709,7 @@ function buildPast(name, teams) {
       if (r === 'oh' && n.h === 1) r = 'op'; const pos = r === 'oh' || r === 'op' ? 'h' : r, k = c[r] || 0; c[r] = k + 1;
       const who = person(p.name, pos === 'p' ? null : pos); l[r + ':' + k] = who; t.entries[who] = { pos: pos === 'p' ? P(who).pos : pos, status: 'yes' };
     }
-    return { id, name: /^team \d+$/i.test(x.name) ? '' : x.name, k: i % 4 };
+    return { id, name: /^team \d+$/i.test(x.name) ? '' : x.name, k: i % 8 };
   });
   return t;
 }
@@ -797,7 +797,7 @@ const placeSheet = id => () => {
 const teamMenu = () => {
   const t = T().teams[ui.team];
   return head(t ? 'Team options' : 'All teams') + (t ? `<label class="lab" for="tname">Team name</label><input id="tname" data-f="team" data-id="${t.id}" value="${esc(t.name)}" placeholder="${esc(autoName(t))}" autocomplete="off"><p class="note" style="margin-top:7px">Leave it blank to use the setter's name.</p>
-  <span class="lab">Animal</span><div class="kinds">${KINDS.map((k, i) => `<button class="${t.k === i ? 'on' : ''}" style="--t:${k.bg}" data-a="kind" data-id="${i}" aria-label="${k.name}" aria-pressed="${t.k === i}">${emblem(i, 36)}</button>`).join('')}</div>` : '') + `
+  <span class="lab">Jersey</span><div class="kinds">${KINDS.map((k, i) => `<button class="${t.k === i ? 'on' : ''}" style="--t:${k.bg}" data-a="kind" data-id="${i}" aria-label="${k.name}" aria-pressed="${t.k === i}">${emblem(i, 36)}</button>`).join('')}</div>` : '') + `
   <div style="margin-top:18px"><button class="cta" data-a="fill">Fill open spots</button><p class="note" style="margin:8px 0 14px">Spreads people out by rank so the teams come out even. Without a ranking, it's random.</p><button class="cta alt" data-a="shareTeams">Send all teams as text</button><button class="cta alt" data-a="clearTeams">Clear all teams</button></div>`;
 };
 
@@ -1089,7 +1089,7 @@ const A = {
   delTour() { const n = T().name; closeSheet(true); change(() => { const x = T().id; S.tours = S.tours.filter(t => t.id !== x); S.cur = T().id; }, n + ' deleted'); },
   teams(d) {
     const t = T(); if (started()) return toast('Clear the bracket before changing the teams');
-    if (d.s > 0) { if (t.teams.length < 8) change(() => t.teams.push({ id: uid(), name: '', k: t.teams.length % 4 })); }
+    if (d.s > 0) { if (t.teams.length < 8) change(() => t.teams.push({ id: uid(), name: '', k: t.teams.length % 8 })); }
     else if (t.teams.length > 1) { const x = t.teams.at(-1); change(() => { t.teams.pop(); delete t.lineup[x.id]; }, teamPlayers(x).length ? teamName(x) + ' removed' : ''); }
   },
   need(d) { change(() => { const p = posOf(d.id); p.n = Math.max(0, Math.min(6, p.n + +d.s)); }); },
