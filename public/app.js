@@ -138,6 +138,10 @@ const niceDate = d => {
 };
 const titleBar = btn => `<div class="bar"><button class="title" data-a="tours"><h1>${esc(T().name)}</h1>${svg(I.down, 18, 2.6)}</button>${btn}</div>`;
 
+// Same marks as the old shared note: nothing, envelope, check, X.
+const MARK = { todo: '', asked: '<path d="M3 6h18v12.500H3zM3.500 7l8.500 6.500L20.500 7"/>', yes: '<path d="m5.500 12.500 4.500 4.500L19 7"/>', no: '<path d="m6.500 6.500 11 11M17.500 6.500l-11 11"/>' };
+const mark = (s, n = 15) => s === 'todo' ? '' : `<span class="mk ${s}">${svg(MARK[s], n, s === 'asked' ? 2.4 : 3.6)}</span>`;
+
 /* ---------- list tab ---------- */
 function viewList() {
   const t = T(), ids = Object.keys(t.entries).sort(byName), of = s => ids.filter(i => t.entries[i].status === s);
@@ -154,7 +158,7 @@ function viewList() {
     <div class="seats">${strip}</div></div>`;
   if (!ids.length) return h + `<div class="empty"><h2>Who's playing?</h2><p>Copy the list out of your shared note and paste it here. Names under a heading like “Setters” get that position.</p><button class="cta" data-a="paste">Paste a list</button><button class="cta alt" data-a="add">Add people one by one</button>${Sync.available && !Sync.code ? '<button class="cta alt" data-a="crew">Join the DB Committee</button>' : ''}</div>`;
   h += `<div class="filters">${[['all', 'Everyone', ids.length], ['todo', 'To ask', n.todo], ['asked', 'Waiting on', n.asked], ['yes', 'Yes', n.yes], ['no', 'No', n.no]]
-    .map(([k, l, c]) => `<button class="chip ${ui.filter === k ? 'on' : ''}" data-a="filter" data-id="${k}">${l} ${c}</button>`).join('')}</div>`;
+    .map(([k, l, c]) => `<button class="chip ${ui.filter === k ? 'on' : ''}" data-a="filter" data-id="${k}">${k === 'all' ? '' : mark(k, 12)}${l} ${c}</button>`).join('')}</div>`;
   const f = ui.filter, rank = { yes: 0, asked: 1, todo: 2 };
   const groups = [...t.positions, { id: null, name: 'No position yet', n: 0 }];
   for (const p of groups) {
@@ -173,11 +177,11 @@ function viewList() {
 }
 function entryRow(id) {
   const e = T().entries[id], also = (P(id).also || []).filter(x => x !== e.pos && posOf(x)).map(posName);
-  const sub = e.status === 'no' ? posName(e.pos) : also.length ? 'Also ' + also.join(', ').toLowerCase() : '';
-  const b = (s, l, c = '') => `<button class="btn ${c}" data-a="status" data-id="${id}" data-s="${s}" aria-label="${esc(P(id).name)}: ${l}">${l}</button>`;
-  const act = e.status === 'todo' ? b('asked', 'Mark asked') : e.status === 'asked' ? b('no', 'No') + b('yes', 'Yes')
-    : `<button class="btn ${e.status === 'yes' ? 'yes' : 'st'}" data-a="person" data-id="${id}">${STATUS[e.status]}</button>`;
-  return `<div class="row"><button class="who" data-a="person" data-id="${id}">${face(id)}<span><span class="nm">${esc(P(id).name)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span></button><div class="act">${act}</div></div>`;
+  const sub = e.status === 'no' ? posName(e.pos) : also.length ? 'Also ' + also.join(', ').toLowerCase() : '', word = e.status === 'asked' ? 'Asked' : '';
+  const b = (s, l, c = '') => `<button class="btn ${c}" data-a="status" data-id="${id}" data-s="${s}" aria-label="${esc(P(id).name)}: ${l}">${svg(MARK[s], 16, s === 'asked' ? 2.2 : 3)}${l}</button>`;
+  const act = e.status === 'todo' ? b('asked', 'Ask', 'to-asked') : e.status === 'asked' ? b('no', 'No', 'to-no') + b('yes', 'Yes', 'to-yes')
+    : `<button class="btn is-${e.status}" data-a="person" data-id="${id}">${svg(MARK[e.status], 15, 3)}${STATUS[e.status]}</button>`;
+  return `<div class="row s-${e.status}"><button class="who" data-a="person" data-id="${id}"><span class="fm">${face(id)}${mark(e.status)}</span><span><span class="nm">${esc(P(id).name)}</span>${word ? `<span class="sub wd">${word}</span>` : ''}${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span></button><div class="act">${act}</div></div>`;
 }
 
 /* ---------- teams tab ---------- */
@@ -230,7 +234,7 @@ function viewRank() {
   const h = `<header class="top">${titleBar('')}</header><div class="filters">${[{ id: 'all', name: 'Everyone' }, ...t.positions].map(p => `<button class="chip ${ui.rank === p.id ? 'on' : ''}" data-a="rankBy" data-id="${esc(p.id)}">${esc(p.name)}${p.id === 'all' ? '' : 's'}</button>`).join('')}</div>`;
   if (!ids.length) return h + `<div class="empty"><h2>No one to rank yet</h2><p>People show up here once they say yes.</p></div>`;
   return h + `<section class="group"><p class="note" style="padding-bottom:6px">${done < ids.length ? 'Tap people from strongest to weakest. ' : ''}Drag the handle to change the order.</p><div id="ranks">${ids.map((i, k) => {
-    const ok = t.entries[i].r != null, body = `<b class="no">${ok ? k + 1 : '–'}</b>${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc(posName(t.entries[i].pos))}</span></span>`;
+    const ok = t.entries[i].r != null, body = `<b class="num">${ok ? k + 1 : '–'}</b>${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc(posName(t.entries[i].pos))}</span></span>`;
     return `<div class="row rk ${ok ? '' : 'todo'}" data-id="${i}">${ok ? `<div class="who">${body}</div>` : `<button class="who" data-a="rankNext" data-id="${i}" aria-label="Rank ${esc(P(i).name)} next">${body}</button>`}<button class="handle" aria-label="Move ${esc(P(i).name)}. Use the up and down arrow keys.">${svg('<path d="M5 9h14M5 15h14"/>', 24, 1.8)}</button></div>`;
   }).join('')}</div>${done ? '<button class="text" data-a="clearRanks">Clear this ranking</button>' : ''}</section><div class="pad"></div>`;
 }
@@ -345,7 +349,7 @@ const personSheet = id => () => {
   const e = T().entries[id];
   return head(e ? T().name : 'Person') + `<div class="face"><button data-a="photo" data-id="${id}" aria-label="Choose photo">${face(id)}</button><div><button class="text" data-a="photo" data-id="${id}">${photos[id] ? 'Change photo' : 'Add a photo'}</button>${photos[id] ? `<br><button class="text" data-a="recrop" data-id="${id}">Adjust crop</button>` : ''}</div></div>
     <label class="lab" for="pname">Name</label><input id="pname" data-f="name" data-id="${id}" value="${esc(p.name)}" autocomplete="off" autocapitalize="words">
-    ${e ? `<span class="lab">Coming?</span><div class="seg">${Object.entries(STATUS).map(([k, l]) => `<button class="${e.status === k ? 'on' : ''}" aria-pressed="${e.status === k}" data-a="status" data-id="${id}" data-s="${k}">${l}</button>`).join('')}</div>` : ''}
+    ${e ? `<span class="lab">Coming?</span><div class="seg">${Object.entries(STATUS).map(([k, l]) => `<button class="${e.status === k ? 'on is-' + k : ''}" aria-pressed="${e.status === k}" data-a="status" data-id="${id}" data-s="${k}">${k === 'todo' ? '' : svg(MARK[k], 16, k === 'asked' ? 2.2 : 3)}${l}</button>`).join('')}</div>` : ''}
     <span class="lab">${e ? 'Playing' : 'Main position'}</span>${chips('pos', id, x => (e ? e.pos : p.pos) === x)}
     <span class="lab">Can also play</span>${chips('also', id, x => (p.also || []).includes(x))}${historyOf(id)}
     <div style="margin-top:20px">${e ? `<button class="text red" data-a="unlist" data-id="${id}">Take off this list</button>` : `<button class="cta" data-a="enlist" data-id="${id}">Add to ${esc(T().name)}</button><button class="text red" style="margin-top:8px" data-a="delPerson" data-id="${id}">Delete person</button>${together().played[id] ? '<p class="note">This also takes them out of past tournaments.</p>' : ''}`}</div>`;
@@ -460,7 +464,7 @@ function parseList(text) {
     return m ? [m[1], ...names] : names;
   });
   for (let line of lines) {
-    let status = /[✅✔✓☑]|\[x\]|\b(yes|in|confirmed)\b\s*\)?$/iu.test(line) ? 'yes' : /[❌✗✘🚫]|\b(no|out)\b\s*\)?$/iu.test(line) ? 'no' : /\?\s*$|\b(asked|maybe|waiting|invited)\b\s*\)?$/i.test(line) ? 'asked' : 'todo';
+    let status = /[✅✔✓☑]|\[x\]|\b(yes|in|confirmed)\b\s*\)?$/iu.test(line) ? 'yes' : /[❌✗✘🚫]|\b(no|out)\b\s*\)?$/iu.test(line) ? 'no' : /[✉📧📩📨💌]|\?\s*$|\b(asked|maybe|waiting|invited)\b\s*\)?$/iu.test(line) ? 'asked' : 'todo';
     line = line.replace(/\[[ x]?\]/gi, '').replace(/[^\p{L}\p{N}\s'’.,:()\/&-]/gu, '').replace(/^\s*(\d+\s*[.)]|[-*.•])?\s*/, '').trim();
     if (status !== 'todo') line = line.replace(/[\s(,:-]*\b(yes|no|in|out|confirmed|asked|maybe|waiting|invited)\b\s*\)?$/i, '');
     line = line.trim(); if (!line) continue;
@@ -480,7 +484,7 @@ function parseList(text) {
 const pasteSheet = () => head('Paste a list') + `<textarea id="pasteText" data-f="paste" rows="8" aria-label="List" placeholder="Setters&#10;Name&#10;Name&#10;&#10;Middles&#10;Name ✅">${esc(pasted)}</textarea><div id="pasteOut">${pasteOut()}</div>`;
 function pasteOut() {
   const l = parseList(pasted);
-  if (!l.length) return `<p class="note" style="margin-top:12px">Put each name on its own line under its position. A ✅ or ❌ next to a name counts as their answer.</p>`;
+  if (!l.length) return `<p class="note" style="margin-top:12px">Put each name on its own line under its position. Marks next to a name count: ✉️ asked, ✅ yes, ❌ no.</p>`;
   return `<button class="cta" style="margin:14px 0" data-a="doPaste">Add ${l.length === 1 ? '1 person' : l.length + ' people'}</button>` +
     [...T().positions.map(p => p.id), null].map(p => { const g = l.filter(x => x.pos === p); return g.length ? `<span class="lab">${p ? esc(posName(p)) : 'No position yet'}, ${g.length}</span><p>${g.map(x => esc(x.name) + (x.status === 'todo' ? '' : ` (${STATUS[x.status].toLowerCase()})`)).join(', ')}</p>` : ''; }).join('');
 }
