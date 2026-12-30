@@ -12,7 +12,7 @@ function encode(S) {
   S.tours.forEach((t, i) => {
     const b = `tours/${t.id}/`; put(b + 'name', t.name); put(b + 'date', t.date); put(b + 'o', t.o ?? i); if (t.done) put(b + 'done', true);
     t.positions.forEach((p, j) => { const c = `${b}positions/${p.id}/`; put(c + 'name', p.name); put(c + 'n', p.n); put(c + 'o', j); });
-    t.teams.forEach((x, j) => { const c = `${b}teams/${x.id}/`; put(c + 'name', x.name); put(c + 'k', x.k); put(c + 'o', j); });
+    t.teams.forEach((x, j) => { const c = `${b}teams/${x.id}/`; put(c + 'name', x.name); put(c + 'k', x.k); put(c + 'f', x.f); put(c + 'o', j); });
     for (const [id, e] of Object.entries(t.entries)) { put(`${b}entries/${id}/status`, e.status); put(`${b}entries/${id}/pos`, e.pos); put(`${b}entries/${id}/r`, e.r); }
     for (const [x, l] of Object.entries(t.lineup)) for (const [k, id] of Object.entries(l)) put(`${b}lineup/${x}/${k}`, id);
   });
@@ -32,7 +32,7 @@ function decode(m) {
     for (const [i, e] of Object.entries(v.entries || {})) if (people[i] && ['todo', 'asked', 'yes', 'no'].includes(e.status)) entries[i] = { pos: e.pos || null, status: e.status, ...(Number.isFinite(e.r) ? { r: e.r } : {}) };
     for (const [x, l] of Object.entries(v.lineup || {})) { lineup[x] = {}; for (const [k, i] of Object.entries(l || {})) if (entries[i] && !seen.has(i)) { seen.add(i); lineup[x][k] = i; } }
     return { ...(v.name === 'Dumpster Battle' ? { name: 'Dumpster Battle v7' } : {}), ...(v.done === true ? { done: true } : {}), o: Number(v.o) || 0, date: /^\d{4}-\d\d-\d\d$/.test(v.date) ? v.date : '', entries, lineup,
-      positions: list(v.positions, p => ({ n: Math.max(0, Math.min(12, p.n | 0)) })), teams: list(v.teams, x => ({ k: (x.k | 0) & 3 }), true) };
+      positions: list(v.positions, p => ({ n: Math.max(0, Math.min(12, p.n | 0)) })), teams: list(v.teams, x => ({ k: (x.k | 0) & 3, ...(Number.isInteger(x.f) && x.f > 0 && x.f < 13 ? { f: x.f } : {}) }), true) };
   }).filter(t => t.positions.length && t.teams.length);
   return { people, tours };
 }
