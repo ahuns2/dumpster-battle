@@ -670,7 +670,7 @@ const pastSheet = id => () => {
     const l = teamPlayers(x); return l.length ? `<section class="old" style="--t:${KINDS[x.k].bg}"><h3>${emblem(x.k, 20)}<span style="flex:1">${esc(teamName(x))}</span>${x.f === 1 ? `<span class="won">${svg(CUP, 17, 2)}Winner</span>` : ''}</h3><div>${l.map(s => `<span>${face(s.id)}<span class="nm">${esc(P(s.id).name)}</span><small>${s.pos.id === 'p' ? '' : esc(s.role)}</small></span>`).join('')}</div>${placePick(t, x)}</section>` : '';
   }).join('') + (Object.keys(placed()).length ? '' : '<p class="note" style="margin:14px 0">No teams were made for this one.</p>') +
     (started() ? `<span class="lab">Bracket</span>${bracketHtml(false)}` : '') + (poolGames().some(g => g.w) ? `<span class="lab">Pool play</span>${poolTableHtml()}${poolHtml(false)}` : '') + `<div style="height:22px"></div>${extras(t)}` +
-    `<div style="margin-top:20px"><button class="cta alt" data-a="sharePast" data-id="${id}">Send these teams as text</button></div>
+    `<div style="margin-top:20px"><button class="cta alt" data-a="mendPast" data-id="${id}">Edit teams</button><button class="cta alt" data-a="sharePast" data-id="${id}">Send these teams as text</button></div>
     <label class="lab" for="pastName">Name</label><input id="pastName" data-f="pastName" data-id="${id}" value="${esc(t.name)}" autocomplete="off"><span class="lab">Date</span>${dateField('pastDate', id, t.date)}${calBox(id, t.date)}<label class="lab" for="pastWhere">Place</label><input id="pastWhere" data-f="pastWhere" data-id="${id}" value="${esc(t.where)}" autocomplete="off" autocapitalize="words">${venuePick(t, t.where, id)}<label class="lab" for="pastCom">Who was on the committee</label><input id="pastCom" data-f="pastCom" data-id="${id}" value="${esc(t.com)}" maxlength="200" placeholder="Names" autocomplete="off" autocapitalize="words">
     <button class="text" style="margin-top:12px" data-a="reopen" data-id="${id}">Go back to planning this one</button><br><button class="text red" data-a="delPast" data-id="${id}">Delete it</button>`);
 };
@@ -713,13 +713,30 @@ function buildPast(name, teams) {
   });
   return t;
 }
+/* fixing an old tournament later: its teams go back to text, and whoever was added or renamed is read in again */
+let mend = { id: null, text: '' };
+const oldTitle = (x, i) => x.name ? (/^team\b/i.test(x.name) ? x.name : x.name + ':') : 'Team ' + (i + 1);
+const teamsAsText = t => within(t, () => t.teams.map((x, i) => [x, i]).filter(([x]) => teamPlayers(x).length).map(([x, i]) => oldTitle(x, i) + '\n' + teamPlayers(x).map(s => P(s.id).name + (findPos(s.role, POSITIONS) ? ', ' + s.role.toLowerCase() : '')).join('\n')).join('\n\n'));
+const mendSheet = () => head('Edit teams', 'Cancel') + `<textarea id="mendText" data-f="mend" rows="14" aria-label="Teams">${esc(mend.text)}</textarea><div id="mendOut">${mendOut()}</div>`;
+const mendOut = () => { const l = parseTeams(mend.text); return `<button class="cta" style="margin:14px 0 8px" data-a="saveMend" ${l.length ? '' : 'disabled'}>Save ${plural(l.length, 'team')}</button><p class="note">One name per line, with a blank line between teams. Placings, scores and photos stay as they are.</p>${freshNames(l)}`; };
+function mendTeams(t, list) {
+  const n = buildPast(t.name, list), left = new Map(t.teams.map((x, i) => [x, oldTitle(x, i).replace(/:$/, '').toLowerCase()])), was = [], lineup = {};
+  // keep each team's own placing and games: by its title first, then by where it stood
+  list.forEach((x, i) => { const o = [...left].find(([, name]) => name === (x.name || '').toLowerCase())?.[0]; if (o) { was[i] = o; left.delete(o); } });
+  list.forEach((x, i) => { if (!was[i] && left.has(t.teams[i])) { was[i] = t.teams[i]; left.delete(t.teams[i]); } });
+  n.teams.forEach((x, i) => { const l = n.lineup[x.id]; if (was[i]) Object.assign(x, was[i], { name: x.name }); lineup[x.id] = l; });
+  Object.assign(t, { positions: n.positions, teams: n.teams, lineup, entries: { ...t.entries, ...n.entries } });
+}
 const addPastSheet = () => head('Add a past tournament') + `<label class="lab" for="oldName" style="margin-top:4px">Name</label><input id="oldName" data-f="oldName" value="${esc(old.name)}" autocomplete="off">
   <div class="two"><div><span class="lab">Date</span>${dateField('oldDate', 'old', old.date)}</div><div><label class="lab" for="oldWhere">Place</label><input id="oldWhere" data-f="oldWhere" value="${esc(old.where)}" autocomplete="off" autocapitalize="words"></div></div>${calBox('old', old.date)}${venuePick(null, old.where, 'old')}
   <label class="lab" for="oldText">Teams</label><textarea id="oldText" data-f="oldText" rows="9" placeholder="Team Marcus&#10;Marcus, setter&#10;Jordan&#10;Kelsey&#10;&#10;Team Priya&#10;Priya&#10;Lucas">${esc(old.text)}</textarea><div id="oldOut">${oldOut()}</div>`;
+const freshNames = l => {
+  const fresh = l.flatMap(t => t.players).filter(p => !Object.values(S.people).some(x => x.name.toLowerCase() === p.name.toLowerCase()));
+  return fresh.length ? `<p class="note" style="margin-top:14px">New to the app: ${esc(fresh.map(p => p.name).join(', '))}. Check the spelling if they should already be here.</p>` : '';
+};
 function oldOut() {
   const l = parseTeams(old.text); if (!l.length) return `<p class="note" style="margin-top:12px">Put each name on its own line, with a blank line between teams. Positions are optional. Spell names the way they are in the app so they count as the same person.</p>`;
-  const fresh = l.flatMap(t => t.players).filter(p => !Object.values(S.people).some(x => x.name.toLowerCase() === p.name.toLowerCase()));
-  return `<button class="cta" style="margin:14px 0 4px" data-a="savePast">Save ${plural(l.length, 'team')}</button>${l.map((t, i) => `<span class="lab">${esc(t.name || 'Team ' + (i + 1))}, ${t.players.length}</span><p>${t.players.map(p => esc(p.name)).join(', ')}</p>`).join('')}${fresh.length ? `<p class="note" style="margin-top:14px">New to the app: ${esc(fresh.map(p => p.name).join(', '))}. Check the spelling if they should already be here.</p>` : ''}`;
+  return `<button class="cta" style="margin:14px 0 4px" data-a="savePast">Save ${plural(l.length, 'team')}</button>${l.map((t, i) => `<span class="lab">${esc(t.name || 'Team ' + (i + 1))}, ${t.players.length}</span><p>${t.players.map(p => esc(p.name)).join(', ')}</p>`).join('')}${freshNames(l)}`;
 }
 const ALIAS = { s: ['set'], h: ['h', 'hit', 'pin', 'oh', 'outside', 'outside hitter', 'left', 'left side', 'op', 'opp', 'oppo', 'opposite', 'opposite hitter', 'rs', 'right side', 'right', 'outsides and opposites', 'outside opposite', 'outsides opposite', 'oh opp'], mb: ['m', 'mb', 'mid', 'middle blocker', 'middle hitter'], l: ['lib', 'ds', 'defensive specialist'] };
 function findPos(s, list = T().positions) {
@@ -1064,6 +1081,8 @@ const A = {
   pairs() { openSheet(pairsSheet); },
   addPast() { const have = new Set(S.tours.map(verOf)); let v = Math.max(1, verOf(T()) - 1); while (v > 1 && have.has(v)) v--; old = { name: 'Dumpster Battle v' + v, text: '', date: '', where: '' }; openSheet(addPastSheet); },
   savePast() { const l = parseTeams(old.text); const t = buildPast(old.name.trim() || 'Past tournament', l); t.date = old.date; t.where = old.where.trim(); closeSheet(); change(() => S.tours.push(t), `${t.name} saved`); openSheet(resultSheet(t.id)); },
+  mendPast(d) { mend = { id: d.id, text: teamsAsText(tourOf(d.id)) }; openSheet(mendSheet); },
+  saveMend() { const l = parseTeams(mend.text), t = tourOf(mend.id); closeSheet(); if (t && l.length) change(() => mendTeams(t, l), 'Teams updated'); },
   sharePast(d) { const t = S.tours.find(x => x.id === d.id); shareText(within(t, () => [t.name, shortDate(t.date), t.where].filter(Boolean).join('\n') + '\n\n' + t.teams.filter(x => teamPlayers(x).length).map(teamText).join('\n\n').replace(/^Player: /gm, ''))); },
   reopen(d) { closeSheet(true); change(() => { delete S.tours.find(t => t.id === d.id).done; S.cur = d.id; ui.team = -1; }, 'Back to planning'); },
   delPast(d) { const t = S.tours.find(x => x.id === d.id); closeSheet(); change(() => { S.tours = S.tours.filter(x => x !== t); }, t.name + ' deleted'); },
@@ -1123,6 +1142,7 @@ document.addEventListener('input', e => {
   if (f === 'paste') { pasted = v; $('#pasteOut').innerHTML = pasteOut(); return; }
   if (f === 'oldName') { old.name = v; return; }
   if (f === 'oldText') { old.text = v; $('#oldOut').innerHTML = oldOut(); return; }
+  if (f === 'mend') { mend.text = v; $('#mendOut').innerHTML = mendOut(); return; }
   if (f === 'oldWhere') { old.where = v; return; }
   if (f === 'pastWhere' || f === 'pastCom' || (f === 'pastName' && v.trim())) { const t = S.tours.find(x => x.id === el.dataset.id); if (f === 'pastWhere') t.where = v.trim(); else if (f === 'pastCom') t.com = v.trim(); else t.name = v.trim(); save(); return; }
   if (f === 'score') {
