@@ -184,7 +184,7 @@ function viewList() {
     <button class="when" data-a="editTour" data-id="${t.id}">${t.date || t.where ? `<span><span class="nm">${t.date ? esc(niceDate(t.date)) : 'Add a date'}${countdown(t.date) ? `<b>${countdown(t.date)}</b>` : ''}</span><span class="nm">${t.where ? esc(t.where) : 'Add a place'}</span></span>` : '<u>Add the date and place</u>'}</button>
     ${Sync.state === 'moved' ? '<button class="alert" data-a="crew">The committee changed, so this phone is out of date. Tap to paste the new invite.</button>' : ''}</header>${cover(n.yes, seats(), left > 0 ? plural(left, 'spot') + ' left' : left ? -left + ' too many' : 'Full house')}<div class="band">
     <div class="seats">${strip}</div></div>`;
-  if (!ids.length) return h + `<div class="empty"><h2>Who's playing?</h2><p>Copy the list out of your shared note and paste it here. Names under a heading like “Setters” get that position.</p><button class="cta" data-a="paste">Paste a list</button><button class="cta alt" data-a="add">Add people one by one</button>${Sync.available && !Sync.code ? '<button class="cta alt" data-a="crew">Join the DB Committee</button>' : ''}</div>`;
+  if (!ids.length) return h + `<div class="empty"><h2>Who's playing?</h2><p>Names under a heading like “Setters” get that position.</p><button class="cta" data-a="paste">Paste a list</button><button class="cta alt" data-a="add">Add people one by one</button>${Sync.available && !Sync.code ? '<button class="cta alt" data-a="crew">Join the DB Committee</button>' : ''}</div>`;
   h += `<div class="filters">${[['all', 'Everyone', ids.length], ['todo', 'To ask', n.todo], ['asked', 'Waiting on', n.asked], ['yes', 'Yes', n.yes], ['no', 'No', n.no]]
     .map(([k, l, c]) => `<button class="chip ${ui.filter === k ? 'on' : ''}" data-a="filter" data-id="${k}">${k === 'all' ? '' : mark(k, 12)}${l} ${c}</button>`).join('')}</div>`;
   const f = ui.filter, rank = { yes: 0, asked: 1, todo: 2 };
@@ -261,7 +261,7 @@ function viewRank() {
   const ids = coming(ui.rank), done = ids.filter(i => t.entries[i].r != null).length;
   const h = `<header class="top">${titleBar('')}</header><div class="filters">${[{ id: 'all', name: 'Everyone' }, ...t.positions].map(p => `<button class="chip ${ui.rank === p.id ? 'on' : ''}" data-a="rankBy" data-id="${esc(p.id)}">${esc(p.name)}${p.id === 'all' ? '' : 's'}</button>`).join('')}</div>`;
   if (!ids.length) return h + `<div class="empty"><h2>No one to rank yet</h2><p>People show up here once they say yes.</p></div>`;
-  return h + `<section class="group"><p class="note" style="padding-bottom:6px">${done < ids.length ? 'Tap people from strongest to weakest. ' : ''}Drag the handle to change the order.</p><div id="ranks">${ids.map((i, k) => {
+  return h + `<section class="group">${done < ids.length ? '<p class="note" style="padding-bottom:6px">Tap people from strongest to weakest.</p>' : ''}<div id="ranks">${ids.map((i, k) => {
     const ok = t.entries[i].r != null, body = `<b class="num">${ok ? k + 1 : '–'}</b>${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc(posName(t.entries[i].pos))}</span></span>`;
     return `<div class="row rk ${ok ? '' : 'todo'}" data-id="${i}">${ok ? `<div class="who">${body}</div>` : `<button class="who" data-a="rankNext" data-id="${i}" aria-label="Rank ${esc(P(i).name)} next">${body}</button>`}<button class="handle" aria-label="Move ${esc(P(i).name)}. Use the up and down arrow keys.">${svg('<path d="M5 9h14M5 15h14"/>', 24, 1.8)}</button></div>`;
   }).join('')}</div>${done ? '<button class="text" data-a="clearRanks">Clear this ranking</button>' : ''}</section><div class="pad"></div>`;
@@ -448,14 +448,14 @@ function viewPlay() {
       ${on ? '' : `<button class="cta ${left ? 'alt' : ''}" style="margin-top:14px" data-a="seedSheet">Start the bracket</button>`}${poolHtml(true)}</section><div class="pad"></div>`;
   }
   const b = bracket(), next = b.shown.filter(g => g.a.team && g.b.team && !g.w);
-  return h + `<section class="group">${champHtml(b)}${on ? next.length ? `<div class="gh"><h2>Up next</h2></div>${next.map(g => gameRow(g)).join('')}` : '' : `<p class="note" style="margin-bottom:12px">Teams drop in here by seed once pool play is done.</p><button class="cta" data-a="seedSheet">Start the bracket</button>`}
-    <div style="height:18px"></div>${bracketHtml()}<p class="note" style="margin-top:12px">Lose twice and you're out. If the team from the losers side wins the final, they play one more to decide it.</p>${boSeg()}
+  return h + `<section class="group">${champHtml(b)}${on ? next.length ? `<div class="gh"><h2>Up next</h2></div>${next.map(g => gameRow(g)).join('')}` : '' : `<button class="cta" data-a="seedSheet">Start the bracket</button>`}
+    <div style="height:18px"></div>${bracketHtml()}<p class="note" style="margin-top:12px">If the team from the losers side wins the final, they play one more.</p>${boSeg()}
     ${on ? '<button class="text red" style="margin-top:12px" data-a="resetBracket">Clear the bracket</button>' : ''}</section><div class="pad"></div>`;
 }
 let seedIds = [];
 const seedSheet = () => {
   const l = seedIds.map(i => T().teams.find(x => x.id === i)).filter(Boolean), left = poolGames().filter(g => !g.w).length;
-  return head('Start the bracket', 'Cancel') + `<p class="note">${left ? `${plural(left, 'pool game')} still ${left === 1 ? 'has' : 'have'} no final score. ` : ''}Seeds come from pool play. Use the arrows if you want to change them.</p>${l.map((x, i) => `<div class="row"><b class="num">${i + 1}</b>${side(x)}<button class="btn" data-a="seedUp" data-id="${i}" aria-label="Move ${esc(teamName(x))} up" ${i ? '' : 'disabled'}>${svg('<path d="M12 19V5M6 11l6-6 6 6"/>', 18, 2.4)}</button></div>`).join('')}${boSeg()}<button class="cta" style="margin-top:18px" data-a="startBracket">Lock in seeds and start</button>`;
+  return head('Start the bracket', 'Cancel') + `${left ? `<p class="note">${plural(left, 'pool game')} still ${left === 1 ? 'has' : 'have'} no final score.</p>` : ''}${l.map((x, i) => `<div class="row"><b class="num">${i + 1}</b>${side(x)}<button class="btn" data-a="seedUp" data-id="${i}" aria-label="Move ${esc(teamName(x))} up" ${i ? '' : 'disabled'}>${svg('<path d="M12 19V5M6 11l6-6 6 6"/>', 18, 2.4)}</button></div>`).join('')}${boSeg()}<button class="cta" style="margin-top:18px" data-a="startBracket">Lock in seeds and start</button>`;
 };
 const finalText = g => {
   const w = ahead(g.r); if (!w) return 'Save as final';
@@ -465,7 +465,7 @@ const gameSheet = id => () => {
   const g = findGame(id), [a, b] = g ? pair(g) : []; if (!a || !b) return head('Game') + '<p class="note">The teams for this game changed.</p>';
   const r = g.r || {}, n = needSets(g) > 1 ? 3 : 1, done = !!g.w, at = Math.max(...wonSets(g)) >= needSets(g) ? -1 : [0, 1, 2].find(i => !setOver([r['a' + i] || 0, r['b' + i] || 0], goal(g, i)));
   return head(g.name || (g.n ? 'Game ' + g.n : 'Pool play')) + Array.from({ length: n }, (_, i) => `${n > 1 ? `<span class="lab">Set ${i + 1}, to ${goal(g, i)}${i === 2 ? ' if needed' : ''}</span>` : ''}<div class="two score">${[[a, 'a'], [b, 'b']].map(([x, s]) => `<div>${i ? '' : side(x)}<input inputmode="numeric" pattern="[0-9]*" maxlength="2" data-f="score" data-id="${id}" data-s="${s + i}" value="${r[s + i] ?? ''}" placeholder="0" aria-label="${esc(teamName(x))} points" ${done ? 'disabled' : ''}>${done || i !== at ? '' : `<div class="pm"><button data-a="point" data-id="${id}" data-s="${s + i}" data-n="-1" aria-label="Take a point from ${esc(teamName(x))}">−</button><button data-a="point" data-id="${id}" data-s="${s + i}" data-n="1" aria-label="Point for ${esc(teamName(x))}">+1</button></div>`}</div>`).join('')}</div>`).join('') +
-    (done ? `<button class="cta alt" style="margin-top:18px" data-a="fixScore" data-id="${id}">Fix this score</button>` : `<button class="cta ${inOrder(g) ? '' : 'alt'}" id="finalBtn" style="margin-top:18px" data-a="finalScore" data-id="${id}">${finalText(g)}</button><p class="note" style="margin-top:8px">${T().pub ? 'The committee and the players see' : 'Everyone on the committee sees'} the score as you go.</p>`);
+    (done ? `<button class="cta alt" style="margin-top:18px" data-a="fixScore" data-id="${id}">Fix this score</button>` : `<button class="cta ${inOrder(g) ? '' : 'alt'}" id="finalBtn" style="margin-top:18px" data-a="finalScore" data-id="${id}">${finalText(g)}</button>${T().pub ? '<p class="note" style="margin-top:8px">Players see the score as you go.</p>' : ''}`);
 };
 function setPoint(id, key, v) {
   const g = findGame(id), [a, b] = g ? pair(g) : []; if (!a || !b || g.w) return;
@@ -477,8 +477,8 @@ function setPoint(id, key, v) {
 const picSrc = i => photos[i]?.thumb;
 const extras = t => {
   const notes = Object.values(t.notes || {}).filter(n => n.text.trim()).sort((a, b) => a.at - b.at), pics = Object.keys(t.pics || {}).sort((a, b) => t.pics[a] - t.pics[b] || (a < b ? -1 : 1));
-  return `<div class="gh"><h2>Photos</h2><span>${pics.length || ''}</span></div>${pics.length ? `<div class="shots">${pics.map(i => `<button data-a="pic" data-t="${t.id}" data-id="${i}" aria-label="Open photo">${picSrc(i) ? `<img src="${esc(picSrc(i))}" alt="">` : '<span class="note">Loading</span>'}</button>`).join('')}</div>` : '<p class="note">Group shots and anything else from the day.</p>'}<button class="cta alt" style="margin:12px 0 24px" data-a="addPics" data-id="${t.id}">Add photos</button>
-  <div class="gh"><h2>Notes</h2><span>${notes.length || ''}</span></div>${notes.map(n => `<button class="row memo" data-a="note" data-t="${t.id}" data-id="${n.id}">${esc(n.text.trim())}</button>`).join('') || '<p class="note">What to bring, what went well, what to change next time.</p>'}<button class="cta alt" style="margin-top:12px" data-a="note" data-t="${t.id}">Add a note</button>`;
+  return `<div class="gh"><h2>Photos</h2><span>${pics.length || ''}</span></div>${pics.length ? `<div class="shots">${pics.map(i => `<button data-a="pic" data-t="${t.id}" data-id="${i}" aria-label="Open photo">${picSrc(i) ? `<img src="${esc(picSrc(i))}" alt="">` : '<span class="note">Loading</span>'}</button>`).join('')}</div>` : ''}<button class="cta alt" style="margin:12px 0 24px" data-a="addPics" data-id="${t.id}">Add photos</button>
+  <div class="gh"><h2>Notes</h2><span>${notes.length || ''}</span></div>${notes.map(n => `<button class="row memo" data-a="note" data-t="${t.id}" data-id="${n.id}">${esc(n.text.trim())}</button>`).join('') }<button class="cta alt" style="margin-top:12px" data-a="note" data-t="${t.id}">Add a note</button>`;
 };
 const tourOf = id => S.tours.find(t => t.id === id);
 const noteSheet = (tid, id) => () => { const n = tourOf(tid)?.notes?.[id]; return head('Note', 'Done') + (n ? `<textarea id="noteText" data-f="note" data-t="${tid}" data-id="${id}" rows="9" maxlength="4000" aria-label="Note">${esc(n.text)}</textarea><button class="text red" style="margin-top:10px" data-a="delNote" data-t="${tid}" data-id="${id}">Delete note</button>` : '<p class="note">Deleted</p>'); };
@@ -529,7 +529,7 @@ function viewLive() {
 }
 function viewStats() {
   const mine = me && P(me);
-  return playerHead('Stats') + `<section class="group" style="padding-top:8px">${mine ? `<button class="row" data-a="person" data-id="${me}">${face(me)}<span style="flex:1"><span class="nm">${esc(mine.name)}</span><span class="sub">That's you</span></span><span class="btn link" style="line-height:36px">My teams</span></button>${recordOf(me)}<div style="height:18px"></div>` : Object.keys(S.people).length ? '<p class="note" style="margin-bottom:12px">Tap any name to see their teams and past teammates. Tap yours, then “This is me”, to keep your stats up top.</p>' : ''}${standBody()}${past().length ? '<button class="text" data-a="pairs">Who has played together most</button>' : ''}</section><div class="pad"></div>`;
+  return playerHead('Stats') + `<section class="group" style="padding-top:8px">${mine ? `<button class="row" data-a="person" data-id="${me}">${face(me)}<span style="flex:1"><span class="nm">${esc(mine.name)}</span><span class="sub">That's you</span></span><span class="btn link" style="line-height:36px">My teams</span></button>${recordOf(me)}<div style="height:18px"></div>` : Object.keys(S.people).length ? '<p class="note" style="margin-bottom:12px">Tap your name, then “This is me”, to keep your stats up top.</p>' : ''}${standBody()}${past().length ? '<button class="text" data-a="pairs">Who has played together most</button>' : ''}</section><div class="pad"></div>`;
 }
 const viewPast = () => playerHead('Past tournaments') + `<section class="group" style="padding-top:8px">${past().map(t => `<button class="row" data-a="past" data-id="${t.id}"><span style="flex:1"><span class="nm">${esc(t.name)}</span><span class="sub">${esc([shortDate(t.date), t.where].filter(Boolean).join(' at '))}</span><span class="sub">${esc(winners(t) ? 'Won by ' + winners(t) : '')}</span></span><span class="btn link" style="line-height:36px">See teams</span></button>`).join('') || '<p class="note">None yet.</p>'}<span class="lab" style="margin-top:28px">Appearance</span>${themeSeg()}</section><div class="pad"></div>`;
 const playerSheet = id => () => P(id) ? head(P(id).name) + `<div class="face">${face(id)}<button class="btn" data-a="me" data-id="${id}" aria-pressed="${me === id}">${me === id ? 'Not me' : 'This is me'}</button></div>${careerOf(id)}` : head('Removed');
@@ -606,10 +606,10 @@ const personSheet = id => () => {
   const p = P(id); if (!p) return head('Removed');
   const e = T().entries[id];
   return head(e ? T().name : 'Person') + `<div class="face"><button data-a="photo" data-id="${id}" aria-label="Choose photo">${face(id)}</button><div><button class="text" data-a="photo" data-id="${id}">${photos[id] ? 'Change photo' : 'Add a photo'}</button>${photos[id] ? `<br><button class="text" data-a="recrop" data-id="${id}">Adjust crop</button>` : ''}</div></div>
-    <label class="lab" for="pname">Name</label><input id="pname" data-f="name" data-id="${id}" value="${esc(p.name)}" autocomplete="off" autocapitalize="words">${named(p.name).length > 1 ? `<p class="note" style="margin-top:7px">Someone else is also named ${esc(p.name)}. A photo, nickname or middle initial helps tell them apart.</p>` : ''}
+    <label class="lab" for="pname">Name</label><input id="pname" data-f="name" data-id="${id}" value="${esc(p.name)}" autocomplete="off" autocapitalize="words">${named(p.name).length > 1 ? `<p class="note" style="margin-top:7px">Someone else is also named ${esc(p.name)}.</p>` : ''}
     ${e ? `<span class="lab">Coming?</span><div class="seg">${Object.entries(STATUS).map(([k, l]) => `<button class="${e.status === k ? 'on is-' + k : ''}" aria-pressed="${e.status === k}" data-a="status" data-id="${id}" data-s="${k}">${k === 'todo' ? '' : svg(MARK[k], 16, k === 'asked' ? 2.2 : 3)}${l}</button>`).join('')}</div>` : ''}
     <span class="lab">${e ? 'Playing' : 'Main position'}</span>${chips('pos', id, x => (e ? e.pos : p.pos) === x)}
-    <span class="lab">Can also play</span>${chips('also', id, x => (p.also || []).includes(x))}<label class="lab" for="pmemo">Committee notes</label><textarea id="pmemo" data-f="memo" data-id="${id}" rows="3" maxlength="4000" placeholder="Anything worth knowing">${esc(p.memo)}</textarea><p class="note" style="margin-top:6px">Only the committee sees these.</p>${careerOf(id)}
+    <span class="lab">Can also play</span>${chips('also', id, x => (p.also || []).includes(x))}<label class="lab" for="pmemo">Committee notes</label><textarea id="pmemo" data-f="memo" data-id="${id}" rows="3" maxlength="4000" placeholder="Anything worth knowing">${esc(p.memo)}</textarea>${careerOf(id)}
     <div style="margin-top:20px">${e ? `<button class="text red" data-a="unlist" data-id="${id}">Take off this list</button>` : `<button class="cta" data-a="enlist" data-id="${id}">Add to ${esc(T().name)}</button><button class="text red" style="margin-top:8px" data-a="delPerson" data-id="${id}">Delete person</button>${together().played[id] ? '<p class="note">This also takes them out of past tournaments.</p>' : ''}`}</div>`;
 };
 
@@ -657,7 +657,7 @@ const winners = t => within(t, () => t.teams.filter(x => x.f === 1).map(teamName
 const placePick = (t, x) => `<div class="places" role="group" aria-label="${esc(within(t, () => teamName(x)))} finished">${t.teams.map((_, i) => `<button class="${x.f === i + 1 ? 'on' : ''}" aria-pressed="${x.f === i + 1}" data-a="place1" data-t="${t.id}" data-id="${x.id}" data-s="${i + 1}">${nth(i + 1)}</button>`).join('')}</div>`;
 const resultSheet = id => () => {
   const t = S.tours.find(x => x.id === id); if (!t) return head('Deleted');
-  return head(`How did ${t.name.replace('Dumpster Battle ', '')} finish?`, 'Done') + `<p class="note">Tap where each team placed. Tied teams can share a place. You can change this later under past tournaments.</p>` + t.teams.filter(x => within(t, () => teamPlayers(x).length)).map(x => `<span class="lab">${esc(within(t, () => teamName(x)))}</span>${placePick(t, x)}`).join('');
+  return head(`How did ${t.name.replace('Dumpster Battle ', '')} finish?`, 'Done') + `<p class="note">Tied teams can share a place.</p>` + t.teams.filter(x => within(t, () => teamPlayers(x).length)).map(x => `<span class="lab">${esc(within(t, () => teamName(x)))}</span>${placePick(t, x)}`).join('');
 };
 let standBy = 'wins';
 const standSheet = () => head('Standings') + standBody();
@@ -665,8 +665,7 @@ const standBody = () => {
   const m = results(), ids = Object.keys(m).sort((a, b) => (standBy === 'wins' ? m[b].wins - m[a].wins || m[a].avg - m[b].avg : m[a].avg - m[b].avg || m[b].list.length - m[a].list.length || m[b].wins - m[a].wins) || byName(a, b));
   if (!ids.length) return WATCH ? '<p class="note">No results yet.</p>' : `<p class="note">Set how the teams placed in a past tournament and this fills in.</p>${past().map(t => `<button class="row" data-a="past" data-id="${t.id}"><span style="flex:1">${esc(t.name)}</span><span class="btn link" style="line-height:36px">Add results</span></button>`).join('') || '<button class="cta" style="margin-top:14px" data-a="addPast">Add a past tournament</button>'}`;
   const val = i => standBy === 'wins' ? m[i].wins : m[i].avg.toFixed(1); let no = 0, prev;
-  return `<div class="seg">${[['wins', 'Most wins'], ['avg', 'Best average finish']].map(([k, l]) => `<button class="${standBy === k ? 'on' : ''}" aria-pressed="${standBy === k}" data-a="standBy" data-id="${k}">${l}</button>`).join('')}</div>
-    <p class="note" style="margin:10px 0 2px">${standBy === 'wins' ? 'Tournaments won.' : 'Average place their team finished. 1.0 means they always win.'}</p>${ids.map((i, k) => {
+  return `<div class="seg">${[['wins', 'Most wins'], ['avg', 'Best average finish']].map(([k, l]) => `<button class="${standBy === k ? 'on' : ''}" aria-pressed="${standBy === k}" data-a="standBy" data-id="${k}">${l}</button>`).join('')}</div><div style="height:8px"></div>${ids.map((i, k) => {
       if (val(i) !== prev) { no = k + 1; prev = val(i); }
       return `<button class="row" data-a="person" data-id="${i}"><b class="num">${no}</b>${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${standBy === 'wins' ? `Average finish ${m[i].avg.toFixed(1)}, played ${m[i].list.length}` : `${plural(m[i].wins, 'win')}, played ${m[i].list.length}`}</span></span><b class="stat">${val(i)}</b></button>`;
     }).join('')}`;
@@ -691,12 +690,12 @@ let careerTab = 'teams';
 const careerOf = id => {
   if (!past().length) return ''; const n = together().played[id];
   if (!n) return '<span class="lab">Past tournaments</span><p class="note">Not in any past tournaments yet.</p>';
-  return `${recordOf(id)}<div class="seg" style="margin-top:20px">${[['teams', 'Teams'], ['mates', 'Past teammates']].map(([k, l]) => `<button class="${careerTab === k ? 'on' : ''}" aria-pressed="${careerTab === k}" data-a="career" data-id="${k}">${l}</button>`).join('')}</div>${careerTab === 'teams' ? teamsOf(id) : `<p class="note" style="margin:10px 0 2px">Times on the same team, over ${plural(n, 'past tournament')}.</p>${matesOf(id)}`}`;
+  return `${recordOf(id)}<div class="seg" style="margin-top:20px">${[['teams', 'Teams'], ['mates', 'Past teammates']].map(([k, l]) => `<button class="${careerTab === k ? 'on' : ''}" aria-pressed="${careerTab === k}" data-a="career" data-id="${k}">${l}</button>`).join('')}</div>${careerTab === 'teams' ? teamsOf(id) : matesOf(id)}`;
 };
 const pairsSheet = () => {
   const h = together().with, l = []; for (const a in h) for (const b in h[a]) if (a < b) l.push([a, b, h[a][b]]);
   l.sort((x, y) => y[2] - x[2] || byName(x[0], y[0]) || byName(x[1], y[1]));
-  return head('Played together') + (l.length ? `<p class="note" style="margin-bottom:6px">Same team, across ${plural(past().length, 'past tournament')}. Tap anyone on the People tab for their full list.</p>${l.slice(0, 40).map(([a, b, n]) => `<div class="row"><span class="duo">${face(a)}${face(b)}</span><span style="flex:1">${esc(P(a).name)} and ${esc(P(b).name)}</span><span class="note">${times(n)}</span></div>`).join('')}` : '<p class="note">Add a past tournament and this fills in.</p><button class="cta" style="margin-top:14px" data-a="addPast">Add a past tournament</button>');
+  return head('Played together') + (l.length ? `${l.slice(0, 40).map(([a, b, n]) => `<div class="row"><span class="duo">${face(a)}${face(b)}</span><span style="flex:1">${esc(P(a).name)} and ${esc(P(b).name)}</span><span class="note">${times(n)}</span></div>`).join('')}` : '<p class="note">Add a past tournament and this fills in.</p><button class="cta" style="margin-top:14px" data-a="addPast">Add a past tournament</button>');
 };
 const pastSheet = id => () => {
   const t = S.tours.find(x => x.id === id); if (!t) return head('Deleted');
@@ -753,7 +752,7 @@ let mend = { id: null, text: '' };
 const oldTitle = (x, i) => 'Team ' + (i + 1);
 const teamsAsText = t => within(t, () => t.teams.map((x, i) => [x, i]).filter(([x]) => teamPlayers(x).length).map(([x, i]) => oldTitle(x, i) + '\n' + teamPlayers(x).map(s => P(s.id).name + (findPos(s.role, POSITIONS) ? ', ' + s.role.toLowerCase() : '')).join('\n')).join('\n\n'));
 const mendTextSheet = () => head('Edit as text', 'Cancel') + `<textarea id="mendText" data-f="mend" rows="14" aria-label="Teams">${esc(mend.text)}</textarea><div id="mendOut">${mendOut()}</div>`;
-const mendOut = () => { const l = parseTeams(mend.text); return `<button class="cta" style="margin:14px 0 8px" data-a="saveMend" ${l.length ? '' : 'disabled'}>Save ${plural(l.length, 'team')}</button><p class="note">One name per line, with a blank line between teams. Placings, scores and photos stay as they are.</p>${freshNames(l)}`; };
+const mendOut = () => { const l = parseTeams(mend.text); return `<button class="cta" style="margin:14px 0 8px" data-a="saveMend" ${l.length ? '' : 'disabled'}>Save ${plural(l.length, 'team')}</button><p class="note">One name per line, with a blank line between teams.</p>${freshNames(l)}`; };
 function mendTeams(t, list) {
   const on = within(t, placed), n = buildPast(t.name, list, i => on[i]), left = new Map(t.teams.map((x, i) => [x, oldTitle(x, i).toLowerCase()])), was = [], lineup = {};
   // keep each team's own placing and games: by its title first, then by where it stood
@@ -826,7 +825,7 @@ const freshNames = l => {
   return (fresh.length ? `<p class="note" style="margin-top:14px">New to the app: ${esc(fresh.map(p => p.name).join(', '))}. Check the spelling if they should already be here.</p>` : '') + twinNote(l.flatMap(t => t.players).map(p => p.name));
 };
 function oldOut() {
-  const l = parseTeams(old.text); if (!l.length) return `<p class="note" style="margin-top:12px">Put each name on its own line, with a blank line between teams. Positions are optional. Spell names the way they are in the app so they count as the same person.</p><button class="cta alt" style="margin-top:14px" data-a="startPast">Pick players instead</button>`;
+  const l = parseTeams(old.text); if (!l.length) return `<p class="note" style="margin-top:12px">One name per line, with a blank line between teams. Spell names the way they are in the app.</p><button class="cta alt" style="margin-top:14px" data-a="startPast">Pick players instead</button>`;
   return `<button class="cta" style="margin:14px 0 4px" data-a="savePast">Save ${plural(l.length, 'team')}</button>${l.map((t, i) => `<span class="lab">${esc(t.name || 'Team ' + (i + 1))}, ${t.players.length}</span><p>${t.players.map(p => esc(p.name)).join(', ')}</p>`).join('')}${freshNames(l)}`;
 }
 const ALIAS = { s: ['set'], h: ['h', 'hit', 'pin', 'oh', 'outside', 'outside hitter', 'left', 'left side', 'op', 'opp', 'oppo', 'opposite', 'opposite hitter', 'rs', 'right side', 'right', 'outsides and opposites', 'outside opposite', 'outsides opposite', 'oh opp'], mb: ['m', 'mb', 'mid', 'middle blocker', 'middle hitter'], l: ['lib', 'ds', 'defensive specialist'] };
@@ -889,7 +888,7 @@ const teamMenu = () => {
   const t = T().teams[ui.team];
   return head(t ? 'Team options' : 'All teams') + (t ? `<label class="lab" for="tname">Team name</label><input id="tname" data-f="team" data-id="${t.id}" value="${esc(t.name)}" placeholder="${esc(autoName(t))}" autocomplete="off"><p class="note" style="margin-top:7px">Leave it blank to use the setter's name.</p>
   <span class="lab">Jersey</span><div class="kinds">${KINDS.map((k, i) => `<button class="${t.k === i ? 'on' : ''}" style="--t:${k.bg}" data-a="kind" data-id="${i}" aria-label="${k.name}" aria-pressed="${t.k === i}">${emblem(i, 36)}</button>`).join('')}</div>` : '') + `
-  <div style="margin-top:18px"><button class="cta" data-a="fill">Fill open spots</button><p class="note" style="margin:8px 0 14px">Spreads people out by rank so the teams come out even. Without a ranking, it's random.</p><button class="cta alt" data-a="shareTeams">Send all teams as text</button><button class="cta alt" data-a="clearTeams">Clear all teams</button></div>`;
+  <div style="margin-top:18px"><button class="cta" data-a="fill">Fill open spots</button><p class="note" style="margin:8px 0 14px">Evens out the teams by rank, or at random if there's no ranking.</p><button class="cta alt" data-a="shareTeams">Send all teams as text</button><button class="cta alt" data-a="clearTeams">Clear all teams</button></div>`;
 };
 
 /* export a team's photos */
@@ -936,7 +935,7 @@ function offerFile(file) { const a = document.createElement('a'); a.href = URL.c
 /* tournaments */
 const themeSeg = () => `<div class="seg">${[['auto', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button class="${theme === k ? 'on' : ''}" aria-pressed="${theme === k}" data-a="theme" data-id="${k}">${l}</button>`).join('')}</div>`;
 const toursSheet = () => head('Tournaments') + S.tours.filter(t => !t.done).map(t => { const y = Object.values(t.entries).filter(e => e.status === 'yes').length; return `<div class="row"><button class="who" data-a="pick" data-id="${t.id}"><span><span class="nm" style="${t.id === T().id ? 'font-weight:700' : ''}">${esc(t.name)}</span><span class="sub">${esc([shortDate(t.date), t.where, y + ' said yes'].filter(Boolean).join(', '))}</span></span></button><button class="btn" data-a="editTour" data-id="${t.id}">Edit</button></div>`; }).join('') +
-  `<span class="lab">Past tournaments</span>${past().map(t => `<button class="row" data-a="past" data-id="${t.id}"><span style="flex:1"><span class="nm">${esc(t.name)}</span><span class="sub">${esc([shortDate(t.date), t.where].filter(Boolean).join(' at ') || 'No date or place yet')}</span><span class="sub">${esc(winners(t) ? 'Won by ' + winners(t) : 'No results yet')}</span></span><span class="btn link" style="line-height:36px">See teams</span></button>`).join('') || '<p class="note">None saved yet. Add your old teams to see who has played together.</p>'}
+  `<span class="lab">Past tournaments</span>${past().map(t => `<button class="row" data-a="past" data-id="${t.id}"><span style="flex:1"><span class="nm">${esc(t.name)}</span><span class="sub">${esc([shortDate(t.date), t.where].filter(Boolean).join(' at ') || 'No date or place yet')}</span><span class="sub">${esc(winners(t) ? 'Won by ' + winners(t) : 'No results yet')}</span></span><span class="btn link" style="line-height:36px">See teams</span></button>`).join('') || '<p class="note">None saved yet.</p>'}
   <button class="text" data-a="addPast">Add a past tournament</button>${past().length ? '<br><button class="text" data-a="standings">Standings: wins and average finish</button><br><button class="text" data-a="pairs">Who has played together most</button>' : ''}
   <span class="lab">Done with ${esc(T().name)}?</span><button class="cta" data-a="newTour" data-s="same">Start ${esc(nextName().replace('Dumpster Battle ', ''))} with the same people</button><button class="cta alt" data-a="newTour">Start ${esc(nextName().replace('Dumpster Battle ', ''))} with an empty list</button><p class="note" style="margin-top:8px">${esc(T().name)} and its teams move to past tournaments.</p>
   <span class="lab">Appearance</span>${themeSeg()}
@@ -946,10 +945,10 @@ const toursSheet = () => head('Tournaments') + S.tours.filter(t => !t.done).map(
 const crewLine = () => ({ ok: 'Shared with the DB Committee. Everything is up to date.', waiting: "Can't reach the shared list right now. Your changes will send when you're back online.", missing: "The committee's list can't be found.", moved: 'The committee changed. Ask the owner for the new invite and paste it below.', off: 'Connecting…' })[Sync.state];
 let watchCode; // undefined until the server answers, null when the link is off
 const playersSheet = () => {
-  if (!Sync.code) return head('Players') + '<p style="margin-bottom:16px">Players can follow along from a link. The list has to be shared with the DB Committee first, so there is something online to follow.</p><button class="cta" data-a="crew">Share with the DB Committee</button>';
+  if (!Sync.code) return head('Players') + '<p style="margin-bottom:16px">Share the list with the DB Committee first. Then you can make a link for players.</p><button class="cta" data-a="crew">Share with the DB Committee</button>';
   if (watchCode === undefined) return head('Players') + '<p class="note">Checking the link…</p>';
-  const sees = `<p class="note" style="margin-top:14px">Players see past teams and results, wins, average finish and who they've played with. They see names and small face photos for anyone on those teams. They can't see notes, group photos, rankings or who said yes or no, and they can't change anything.</p>`;
-  if (!watchCode) return head('Players') + `<p style="margin-bottom:16px">Make a link players can open on their own phones to check their stats and follow the scores live.</p><button class="cta" data-a="watchOn">Turn on the player link</button>${sees}`;
+  const sees = `<p class="note" style="margin-top:14px">Players see teams, results, stats, names and small face photos. They can't see notes, group photos, rankings or who said yes or no, and they can't change anything.</p>`;
+  if (!watchCode) return head('Players') + `<p style="margin-bottom:16px">Players can check their stats and follow the scores from a link.</p><button class="cta" data-a="watchOn">Turn on the player link</button>${sees}`;
   const t = T();
   return head('Players') + `<button class="cta" data-a="sendWatch">Send the player link</button>
     <div class="row" style="margin-top:12px"><span style="flex:1">Show ${esc(t.name.replace('Dumpster Battle ', ''))} to players<span class="sub">${t.pub ? 'They can see teams, games and scores' : 'Hidden until you turn this on'}</span></span><button class="sw" role="switch" aria-checked="${!!t.pub}" aria-label="Show this tournament to players" data-a="pub"></button></div>${sees}
@@ -966,13 +965,13 @@ const crewSheet = () => {
   const out = '<button class="text red" style="margin-top:18px" data-a="leave">Stop sharing on this phone</button>';
   const top = head('DB Committee') + `<p style="margin-bottom:16px">${crewLine()}</p>`;
   if (Sync.owner) return top + invite + `<span class="lab" style="margin-top:26px">You're the owner</span><button class="cta alt" data-a="changeCrew">Change the committee</button><p class="note" style="margin:8px 0 14px">Makes a new invite and shuts everyone else out until you send it to them.</p>
-    <button class="cta alt" data-a="copyOwner">Copy my owner code</button><p class="note" style="margin-top:8px">Keep it somewhere private, like a locked note. You'll need it to stay the owner on a new phone or if you delete the app.</p>${out}`;
+    <button class="cta alt" data-a="copyOwner">Copy my owner code</button><p class="note" style="margin-top:8px">Keep it private. You need it to stay the owner on a new phone or after deleting the app.</p>${out}`;
   if (ownerTaken === undefined) return top + '<p class="note">Checking who runs the committee…</p>' + out;
   return top + (ownerTaken ? `<p class="note">Only the owner can invite people or change the committee.</p><label class="lab" for="ownerCode">Are you the owner? Paste your owner code</label><input id="ownerCode" data-f="ownerCode" value="${esc(ownerText)}" autocomplete="off" autocapitalize="none" placeholder="Owner code"><button class="cta alt" style="margin-top:12px" data-a="useOwner">Use this code</button>`
     : invite + `<span class="lab" style="margin-top:26px">The committee has no owner yet</span><button class="cta alt" data-a="claim">Make me the owner</button><p class="note" style="margin-top:8px">Only the owner can invite people and change the committee. The first person to tap this gets it.</p>`) + out;
 };
 let ownerText = '', changing = false;
-const changeSheet = () => head('Change the committee', 'Cancel') + `<p style="margin-bottom:12px">This makes a new invite and turns off the old one. Everyone else loses access right away.</p><p style="margin-bottom:16px">Then send the new invite to whoever is staying or joining. Tournaments, stats, photos and notes all carry over, and the player link keeps working.</p>
+const changeSheet = () => head('Change the committee', 'Cancel') + `<p style="margin-bottom:12px">This makes a new invite and turns off the old one. Everyone else loses access right away.</p><p style="margin-bottom:16px">Tournaments, stats, photos and notes carry over, and the player link keeps working.</p>
   <button class="cta" data-a="doChange" ${changing ? 'disabled' : ''}>${changing ? 'Moving everything over…' : 'Make a new invite'}</button><p class="note" style="margin-top:12px">This can't be undone. People you leave out may still have an old copy on their phone, but it won't update.</p>`;
 const changedSheet = () => head('New committee', 'Done') + `<p style="margin-bottom:16px">The old invite is off. Send the new one to everyone who's staying or joining.</p><button class="cta" data-a="invite">Send the new invite</button>`;
 const editTour = () => {
@@ -1007,7 +1006,7 @@ async function startCrop(id, full) {
   crop = { id, full, im, w, h, zoom: 1, cx: w / 2, cy: h > w ? z / 2 + (h - z) * .25 : h / 2 };
   openSheet(cropSheet); placeCrop();
 }
-const cropSheet = () => head('Center the face', 'Cancel') + `<div class="crop" id="crop"><img src="${esc(crop.full)}" alt=""></div><input type="range" id="zoom" data-f="zoom" min="1" max="5" step="0.01" value="${crop.zoom}" aria-label="Zoom"><p class="note" style="margin:10px 0 16px">This is only for the small picture. The whole photo is kept for sharing.</p><button class="cta" data-a="saveCrop">Save photo</button>`;
+const cropSheet = () => head('Center the face', 'Cancel') + `<div class="crop" id="crop"><img src="${esc(crop.full)}" alt=""></div><input type="range" id="zoom" data-f="zoom" min="1" max="5" step="0.01" value="${crop.zoom}" aria-label="Zoom"><p class="note" style="margin:10px 0 16px">The whole photo is kept for sharing.</p><button class="cta" data-a="saveCrop">Save photo</button>`;
 function placeCrop() {
   const el = $('#crop'); if (!el) return; const c = crop, side = Math.min(c.w, c.h) / c.zoom, r = side / 2;
   c.cx = Math.max(r, Math.min(c.w - r, c.cx)); c.cy = Math.max(r, Math.min(c.h - r, c.cy));
