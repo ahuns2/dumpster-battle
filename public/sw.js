@@ -1,6 +1,6 @@
 // Network first, so updates show up right away. The saved copy is used offline, and when the network
 // is up but not answering, like gym wifi. After one slow answer the rest load from the saved copy too.
-const C = 'dumpster-27';
+const C = 'dumpster-28';
 const FILES = ['./', 'watch', 'app.css', 'app.js', 'config.js', 'art.js', 'sync.js', 'archivo.woff2', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
 let slow = 0;
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(FILES))); });

@@ -72,7 +72,9 @@ button.row{padding:7px 0}
 .open{color:var(--mute);width:100%;min-height:52px;display:flex;align-items:center;gap:12px}
 .open i{width:44px;height:44px;border-radius:12px;border:1px solid var(--edge);display:grid;place-items:center}
 .gone .nm{color:var(--mute)}.gone .av{filter:grayscale(1);opacity:.6}
-.pad{height:28px}
+/* room for the Undo message under the last row, so it never covers a person */
+.pad{height:96px}#faces{padding-bottom:78px}
+body:has(#toast.on) .pool{padding-bottom:84px}
 .empty{padding:26px 18px}
 .empty h2{font-size:23px;font-weight:680;font-stretch:110%;line-height:1.25;margin-bottom:8px}
 .empty p{color:var(--mute);margin-bottom:18px;max-width:36em}
