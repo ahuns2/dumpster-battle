@@ -481,10 +481,11 @@ const setFor = g => Math.max(...wonSets(g)) >= needSets(g) ? setsIn(g.r).length 
 const finish = g => {
   const w = ahead(g.r), p = setsIn(g.r), s = needSets(g) > 1 && p.length > 1 ? setWins(g.r) : p[0];
   const text = w && `${esc(shortName(pair(g)[w === 'a' ? 0 : 1]))} ${Math.max(...s)}–${Math.min(...s)}`;
-  if (inOrder(g)) return `<button class="cta" id="finalBtn" data-a="finalScore" data-id="${g.id}">Final: ${text}</button>`;
+  const reset = p.length ? `<button class="text red" style="display:block" data-a="resetGame" data-id="${g.id}">Reset this game</button>` : '';
+  if (inOrder(g)) return `<button class="cta" id="finalBtn" data-a="finalScore" data-id="${g.id}">Final: ${text}</button>${reset}`;
   const next = overAt(g, setAt) && Math.max(...wonSets(g)) < needSets(g) ? [0, 1, 2].find(i => !overAt(g, i)) : null;
   return (next != null ? `<button class="cta" data-a="setTo" data-s="${next}">${Math.max(...ptsAt(g, next)) ? 'Go to' : 'Start'} set ${next + 1}</button>` : '') +
-    (w ? `<button class="text" id="finalBtn" data-a="finalScore" data-id="${g.id}">End early: ${text}</button>` : '');
+    (w ? `<button class="text" id="finalBtn" data-a="finalScore" data-id="${g.id}">End early: ${text}</button>` : '') + reset;
 };
 const gameSheet = id => () => {
   const g = findGame(id), [a, b] = g ? pair(g) : []; if (!a || !b) return head('Game') + '<p class="note">The teams for this game changed.</p>';
@@ -1163,6 +1164,7 @@ const A = {
       return `${name} won` + (l.length ? `. ${l.join(' and ')} ${l.length > 1 ? 'need' : 'needs'} a new score` : '');
     });
   },
+  resetGame(d) { closeSheet(); change(() => { delete T().games[d.id]; settle(); }, 'Game reset', { keep: true }); },
   fixScore(d) { change(() => { delete findGame(d.id).r.done; settle(); }); },
   bestOf(d) { change(() => { if (+d.id === 1) T().bo = 1; else delete T().bo; settle(); }); },
   seedSheet() { seedIds = poolTable().map(r => r.x.id); openSheet(seedSheet); },
