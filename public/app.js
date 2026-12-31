@@ -69,6 +69,13 @@ const teamName = t => {
   if (t.name) return t.name; const id = (T().lineup[t.id] || {})['s:0'];
   return 'Team ' + (id && T().entries[id] && P(id) ? P(id).name : T().teams.indexOf(t) + 1);
 };
+// First names for tight spots. People in this tournament who share one get a last initial, then the full name.
+const nick = id => {
+  const cut = (i, n) => { const w = P(i).name.trim().split(/\s+/); return n && w.length > 1 ? `${w[0]} ${w.at(-1)[0]}.` : w[0]; };
+  for (const n of [0, 1]) if (!Object.keys(T().entries).some(i => i !== id && P(i) && cut(i, n).toLowerCase() === cut(id, n).toLowerCase())) return cut(id, n);
+  return P(id).name;
+};
+const tightName = t => { const id = !T().done && !t.name && (T().lineup[t.id] || {})['s:0']; return id && T().entries[id] && P(id) ? nick(id) : teamName(t).replace(/^Team (?=\D)/, ''); };
 const autoName = t => { const keep = t.name; t.name = ''; const n = teamName(t); t.name = keep; return n; };
 const seats = () => T().positions.reduce((n, p) => n + p.n, 0) * T().teams.length;
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
@@ -228,7 +235,7 @@ const free = () => { const m = placed(); return Object.keys(T().entries).filter(
 const ROTATION = ['op:0', 'mb:0', 'oh:0', 'oh:1', 'mb:1', 's:0'];
 const teamBar = () => {
   const n = slotsOf().length, tab = (i, body, c = 'var(--link)') => `<button class="${i === ui.team ? 'on' : ''}" data-a="team" data-id="${i}" style="--t:${c}" aria-pressed="${i === ui.team}">${body}</button>`;
-  return `<header class="top">${titleBar('')}</header><div class="band"><div class="teambar">${tab(-1, svg('<path d="M4 4h6.500v6.500H4zM13.500 4H20v6.500h-6.500zM4 13.500h6.500V20H4zM13.500 13.500H20V20h-6.500z"/>', 28, 1.8) + '<span class="nm">All</span><small>teams</small>')}${T().teams.map((x, i) => tab(i, `${emblem(x.k, 28)}<span class="nm">${esc(teamName(x).replace(/^Team (?=\D)/, ''))}</span><small>${teamPlayers(x).length}/${n}</small>`, KINDS[x.k].bg)).join('')}</div></div>`;
+  return `<header class="top">${titleBar('')}</header><div class="band"><div class="teambar">${tab(-1, svg('<path d="M4 4h6.500v6.500H4zM13.500 4H20v6.500h-6.500zM4 13.500h6.500V20H4zM13.500 13.500H20V20h-6.500z"/>', 28, 1.8) + '<span class="nm">All</span><small>teams</small>')}${T().teams.map((x, i) => tab(i, `${emblem(x.k, 28)}<span class="nm">${esc(tightName(x))}</span><small>${teamPlayers(x).length}/${n}</small>`, KINDS[x.k].bg)).join('')}</div></div>`;
 };
 /* every team at once: tap a person, then tap where they go */
 function viewBoard() {
@@ -238,18 +245,18 @@ function viewBoard() {
   const mates = pick && past().length ? together().with[pick] || {} : null;
   const heads = t.teams.map((x, i) => {
     const l = teamPlayers(x), rs = l.map(s => rk[s.id]).filter(Boolean), avg = rs.length && l.length === all.length;
-    return `<button data-a="team" data-id="${i}" style="--t:${KINDS[x.k].bg}">${emblem(x.k, 22)}<span class="nm">${esc(teamName(x).replace(/^Team (?=\D)/, ''))}</span><small>${avg ? 'avg ' + (rs.reduce((a, b) => a + b, 0) / rs.length).toFixed(1) : `${l.length}/${all.length}`}</small></button>`;
+    return `<button data-a="team" data-id="${i}" style="--t:${KINDS[x.k].bg}">${emblem(x.k, 22)}<span class="nm">${esc(tightName(x))}</span><small>${avg ? 'avg ' + (rs.reduce((a, b) => a + b, 0) / rs.length).toFixed(1) : `${l.length}/${all.length}`}</small></button>`;
   }).join('');
   const rows = all.map((s, i) => `${s.role !== all[i - 1]?.role ? `<h3>${esc(s.role)}</h3>` : ''}<div class="line" ${cols}>${t.teams.map(x => {
     const id = t.entries[lineup(x)[s.key]] ? lineup(x)[s.key] : null, wait = id && t.entries[id].status !== 'yes';
-    return `<button class="spot ${id && id === pick ? 'picked' : fits(s.pos.id) ? 'fits' : ''} ${wait ? 'wait' : ''}" data-a="spot" data-t="${x.id}" data-s="${esc(s.key)}" aria-label="${esc(teamName(x))} ${esc(s.role)}: ${id ? esc(P(id).name) + (wait ? ', no yes yet' : '') : 'open'}">${id ? `${face(id)}${mates ? (mates[id] ? `<u>×${mates[id]}</u>` : '') : rk[id] ? `<u>${rk[id]}</u>` : ''}<span class="nm">${esc(P(id).name)}</span>` : `<i>${svg(I.plus, 16)}</i><span class="nm">Open</span>`}</button>`;
+    return `<button class="spot ${id && id === pick ? 'picked' : fits(s.pos.id) ? 'fits' : ''} ${wait ? 'wait' : ''}" data-a="spot" data-t="${x.id}" data-s="${esc(s.key)}" aria-label="${esc(teamName(x))} ${esc(s.role)}: ${id ? esc(P(id).name) + (wait ? ', no yes yet' : '') : 'open'}">${id ? `${face(id)}${mates ? (mates[id] ? `<u>×${mates[id]}</u>` : '') : rk[id] ? `<u>${rk[id]}</u>` : ''}<span class="nm">${esc(nick(id))}</span>` : `<i>${svg(I.plus, 16)}</i><span class="nm">Open</span>`}</button>`;
   }).join('')}</div>`).join('');
   const order = t.positions.map(p => p.id), at = i => { const k = order.indexOf(t.entries[i].pos); return k < 0 ? 99 : k; };
   const spare = free().sort((a, b) => at(a) - at(b) || (rk[a] || 99) - (rk[b] || 99) || byName(a, b));
   return `<header class="top">${titleBar('')}</header><div class="board"><div><div class="line heads" ${cols}>${heads}</div>${rows}</div></div>
     <div class="tools"><button class="cta alt" data-a="fill">Fill open spots</button><button class="cta alt" data-a="teamMenu">Options</button></div>
     <div class="pool">${pick ? `<div class="gh"><h2>Moving ${esc(P(pick).name)}</h2><span>${on[pick] ? '<button class="done" data-a="offTeam">Take off team</button>' : ''}<button class="done" data-a="drop">Cancel</button></span></div>${mates ? '<p class="note">× is how many past teams they shared.</p>' : ''}` : `<div class="gh"><h2>Not on a team</h2><span>${spare.length ? spare.length : Object.keys(on).length ? 'Everyone is placed' : 'Nobody has said yes yet'}</span></div>`}
-    ${spare.length ? `<div class="tray">${spare.map(i => `<button class="${i === pick ? 'picked' : ''}" data-a="pickUp" data-id="${i}" aria-pressed="${i === pick}">${face(i)}<span class="nm">${rk[i] ? `<em>${rk[i]}</em> ` : ''}${esc(P(i).name.split(' ')[0])}</span><span class="sub">${esc(posName(t.entries[i].pos))}</span></button>`).join('')}</div>` : ''}</div>`;
+    ${spare.length ? `<div class="tray">${spare.map(i => `<button class="${i === pick ? 'picked' : ''}" data-a="pickUp" data-id="${i}" aria-pressed="${i === pick}">${face(i)}<span class="nm">${rk[i] ? `<em>${rk[i]}</em> ` : ''}${esc(nick(i))}</span><span class="sub">${esc(posName(t.entries[i].pos))}</span></button>`).join('')}</div>` : ''}</div>`;
 }
 
 /* ---------- rank tab ---------- */
@@ -301,12 +308,12 @@ function viewTeams() {
   const off = all.filter(s => !on.includes(s));
   const slot = s => {
     const id = t.entries[who[s.key]] ? who[s.key] : null, wait = id && t.entries[id].status !== 'yes';
-    return `<button class="slot" data-a="slot" data-id="${esc(s.key)}">${id ? face(id) : `<span class="hole">${svg(I.plus, 22, 2.4)}</span>`}<b>${id ? esc(P(id).name) : 'Open'}</b><small>${esc(s.role)}${wait ? ', no yes yet' : ''}</small></button>`;
+    return `<button class="slot" data-a="slot" data-id="${esc(s.key)}">${id ? face(id) : `<span class="hole">${svg(I.plus, 22, 2.4)}</span>`}<b>${id ? esc(nick(id)) : 'Open'}</b><small>${esc(s.role)}${wait ? ', no yes yet' : ''}</small></button>`;
   };
   const spare = free(), on7 = teamPlayers(team), got = on7.length, ready = got === all.length && on7.every(x => t.entries[x.id].status === 'yes');
   return teamBar() + `<div class="floor" style="--t:${KINDS[team.k].bg}"><div class="net"></div><div class="court">${on.map(slot).join('')}</div><div class="side"><span class="mark">${emblem(team.k, 40)}</span>${off.map(slot).join('')}<span class="mark">${ready ? `<span class="ready">${svg('<path d="m5 12.500 4.500 4.500L19 7.500"/>', 17, 2.6)}Ready</span>` : ''}</span></div></div>
     <div class="tools"><button class="cta yel" data-a="export" ${got ? '' : 'disabled'}>Share team photos</button><button class="cta alt" data-a="teamMenu">Team options</button></div>
-    <section class="group"><div class="gh"><h2>Not on a team</h2><span>${spare.length || ''}</span></div>${spare.length ? `<div class="tray">${spare.map(i => `<button data-a="place" data-id="${i}">${face(i)}<span class="nm">${esc(P(i).name.split(' ')[0])}</span><span class="sub">${esc(posName(t.entries[i].pos))}</span></button>`).join('')}</div>` : `<p class="note">${Object.values(t.entries).some(e => e.status === 'yes') ? 'Everyone who said yes has a team.' : 'People show up here once they say yes.'}</p>`}</section><div class="pad"></div>`;
+    <section class="group"><div class="gh"><h2>Not on a team</h2><span>${spare.length || ''}</span></div>${spare.length ? `<div class="tray">${spare.map(i => `<button data-a="place" data-id="${i}">${face(i)}<span class="nm">${esc(nick(i))}</span><span class="sub">${esc(posName(t.entries[i].pos))}</span></button>`).join('')}</div>` : `<p class="note">${Object.values(t.entries).some(e => e.status === 'yes') ? 'Everyone who said yes has a team.' : 'People show up here once they say yes.'}</p>`}</section><div class="pad"></div>`;
 }
 function assign(id, team, key) {
   const L = T().lineup, from = placed()[id], here = (L[team.id] ||= {}), out = here[key];
@@ -429,7 +436,7 @@ function bracketHtml(live = true) {
   const X = g => g.col * (w + gap), Y = g => 26 + g.y * slot + (g.side === 'l' ? lowGap : g.side === 'f' ? lowGap / 2 : 0);
   const H = 26 + (b.size > 2 ? b.size / 2 + Math.max(1, b.size / 4) : 1) * slot + lowGap, W = b.cols * (w + gap) - gap;
   const lines = b.shown.filter(g => g.to && !g.to.skip).map(g => { const x = X(g) + w, y = Y(g), m = X(g.to) - gap / 2, y2 = Y(g.to) + (Y(g) < Y(g.to) - 1 ? -14 : Y(g) > Y(g.to) + 1 ? 14 : 0); return `<path d="M${x} ${y}H${m}V${y2}H${X(g.to)}"${g.w ? ' class="on"' : ''}/>`; }).join('');
-  const line = (g, s) => { const p = g[s]; return `<span class="${g.w ? g.w === s ? 'won1' : 'lost1' : ''}"${p.team ? ` style="--t:${KINDS[p.team.k].bg}"` : ''}>${p.team ? emblem(p.team.k, 14) : ''}<span class="nm ${p.team ? '' : 'tbd'}">${esc(p.team ? shortName(p.team) : p.label)}</span><b>${points(g, s)}</b></span>`; };
+  const line = (g, s) => { const p = g[s]; return `<span class="${g.w ? g.w === s ? 'won1' : 'lost1' : ''}"${p.team ? ` style="--t:${KINDS[p.team.k].bg}"` : ''}>${p.team ? emblem(p.team.k, 14) : ''}<span class="nm ${p.team ? '' : 'tbd'}">${esc(p.team ? tightName(p.team) : p.label)}</span><b>${points(g, s)}</b></span>`; };
   return `<div class="brk"><div style="width:${W}px;height:${H}px"><svg width="${W}" height="${H}" aria-hidden="true">${lines}</svg>${b.size > 2 ? `<h3 style="top:0">Winners</h3><h3 style="top:${26 + b.low * slot + 6}px">Losers</h3>` : ''}${b.shown.map(g => {
     const ok = live && g.a.team && g.b.team, tag = ok ? 'button' : 'div', now = g.a.team && g.b.team && !g.w;
     return `<${tag} class="bx ${now && live ? 'now' : ''}" ${ok ? `data-a="game" data-id="${g.id}"` : ''} style="left:${X(g)}px;top:${Y(g) - h / 2}px;width:${w}px;height:${h}px"><small>${g.name ? g.name : 'Game ' + g.n}</small>${line(g, 'a')}${line(g, 'b')}</${tag}>`;

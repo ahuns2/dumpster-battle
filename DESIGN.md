@@ -35,7 +35,8 @@ Archivo for headings, names of things and numbers. The system font for everythin
 | 14 | Names and captions in tight grids: team board, photo grids, bracket |
 | 13 | Tab bar only |
 
-Initials inside a photo square scale with the square. Names wrap. They are only cut off on the team board and bracket.
+Initials inside a photo square scale with the square. Names wrap. The team board and bracket use first names,
+with a last initial when two people in the tournament share one.
 
 ## Space and shape
 - Screen edge 18. Rows at least 62 tall, tap targets at least 44.
