@@ -667,10 +667,21 @@ function sizeText() {
   const px = parseFloat(getComputedStyle(e).fontSize); e.remove(); return setZoom(Math.max(1, Math.min(1.3, px / 17)) || 1);
 }
 // Sit the sheet on top of the keyboard, whichever way iOS has scrolled the page behind it.
+// The full height comes from #scrim: on an iPhone innerHeight can shrink with the keyboard.
+const typing = () => document.activeElement?.matches?.('input:not([type=range]), textarea');
+let room = 0;
 function dodgeKeys() {
-  const v = window.visualViewport, on = v && v.scale < 1.05 && innerHeight - v.height > 120 && document.activeElement?.matches?.('input, textarea'), st = document.documentElement.style;
-  st.setProperty('--kb', (on ? Math.max(0, innerHeight - v.height - v.offsetTop) : 0) + 'px'); st.setProperty('--room', on ? v.height + 'px' : '100%');
-  if (on && document.activeElement.closest('#sheet')) document.activeElement.scrollIntoView({ block: 'nearest' });
+  const v = window.visualViewport, full = $('#scrim').offsetHeight, on = v && v.scale < 1.05 && full - v.height > 120 && typing(), st = document.documentElement.style, was = room;
+  room = on ? v.height : 0;
+  st.setProperty('--kb', (on ? Math.max(0, full - v.height - v.offsetTop) : 0) + 'px'); st.setProperty('--room', on ? v.height + 'px' : '100%');
+  if (on && room !== was && document.activeElement.closest('#sheet')) document.activeElement.scrollIntoView({ block: 'nearest' });
+  if (!on && was) scrollTo(0, 0); // iOS can leave the page pushed up after the keyboard goes
+}
+// Open the keyboard for a field in a sheet that's just opening. The sheet has to be in place first:
+// focus it mid-slide and iOS scrolls down after it, leaving the field off the top of the screen.
+function typeIn(q) {
+  const s = $('#sheet'), el = $(q); s.style.transition = 'none'; s.getBoundingClientRect();
+  el.focus({ preventScroll: true }); scrollTo(0, 0); setTimeout(() => { s.style.transition = ''; }, 300); return el;
 }
 const chips = (a, id, on) => `<div class="wrap">${T().positions.map(p => `<button class="chip ${on(p.id) ? 'on' : ''}" aria-pressed="${!!on(p.id)}" data-a="${a}" data-id="${id}" data-s="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`;
 
@@ -1158,7 +1169,7 @@ const A = {
   seedUp(d) { const i = +d.id; [seedIds[i - 1], seedIds[i]] = [seedIds[i], seedIds[i - 1]]; drawSheet(); },
   startBracket() { closeSheet(); ui.play = 'bracket'; change(() => { const t = T(); for (const g in t.games) if (g.startsWith('b:')) delete t.games[g]; seedIds.forEach((id, i) => { const x = t.teams.find(y => y.id === id); if (x) x.sd = i + 1; }); }, 'Bracket is set'); $('#main').scrollTop = 0; },
   resetBracket() { change(() => { const t = T(); for (const g in t.games) if (g.startsWith('b:')) delete t.games[g]; for (const x of t.teams) { delete x.sd; delete x.f; } }, 'Bracket cleared', { keep: true }); },
-  note(d) { const t = tourOf(d.t); let id = d.id; if (!id) { id = uid(); (t.notes ||= {})[id] = { id, text: '', at: Date.now() }; } openSheet(noteSheet(d.t, id)); if (!d.id) $('#noteText').focus(); },
+  note(d) { const t = tourOf(d.t); let id = d.id; if (!id) { id = uid(); (t.notes ||= {})[id] = { id, text: '', at: Date.now() }; } openSheet(noteSheet(d.t, id)); if (!d.id) typeIn('#noteText'); },
   delNote(d) { closeSheet(); change(() => { delete tourOf(d.t).notes[d.id]; }, 'Note deleted'); },
   addPics(d) { picsFor = d.id; $('#picsInput').value = ''; $('#picsInput').click(); },
   pic(d) { openSheet(picSheet(d.t, d.id)); },
@@ -1167,7 +1178,7 @@ const A = {
   person(d) { if (!sheets.length && tapped(d.id)) return; openSheet((WATCH ? playerSheet : personSheet)(d.id)); },
   newPerson() { const id = uid(); change(() => { S.people[id] = { id, name: 'New person', pos: null, also: [] }; }); openSheet(Object.assign(personSheet(id), { gone() { // left without a name: don't keep a blank person
     const p = P(id); if (p?.name === 'New person' && !p.ph && !S.tours.some(t => t.entries[id])) change(() => { delete S.people[id]; });
-  } })); $('#pname').value = ''; $('#pname').placeholder = 'Name'; $('#pname').focus(); },
+  } })); $('#pname').value = ''; $('#pname').placeholder = 'Name'; typeIn('#pname'); },
   pos(d) { change(() => { const e = T().entries[d.id], p = P(d.id); if (e) { e.pos = d.s; p.pos ||= d.s; } else p.pos = d.s; }); },
   also(d) { change(() => { const p = P(d.id), a = p.also || []; p.also = a.includes(d.s) ? a.filter(x => x !== d.s) : [...a, d.s]; }); },
   unlist(d) { closeSheet(); change(() => { unassign(d.id); delete T().entries[d.id]; }, `${P(d.id).name} is off the list`); },
@@ -1178,7 +1189,7 @@ const A = {
   addNew() { const n = add.q.trim(); if (!n) return; const id = person(n, add.pos); if (T().entries[id]) return; add.q = ''; add.now.unshift(id); change(() => enlist(id, add.pos)); $('#addName').focus(); },
   addTwin() { const n = add.q.trim(); if (!n) return; add.q = ''; change(() => { const id = newOne(n, add.pos); add.now.unshift(id); enlist(id, add.pos); }); },
   addOld(d) { add.q = ''; add.now.unshift(d.id); change(() => enlist(d.id, add.pos)); },
-  paste() { openSheet(pasteSheet); $('#pasteText').focus(); },
+  paste() { openSheet(pasteSheet); typeIn('#pasteText'); },
   doPaste() {
     const l = parseList(pasted); pasted = ''; closeSheet(true);
     change(() => { for (const x of l) { const id = person(x.name, x.pos); if (!T().entries[id]) enlist(id, x.pos, x.status); } }, `Added ${l.length}`);
@@ -1303,7 +1314,7 @@ const A = {
   },
   need(d) { change(() => { const p = posOf(d.id); p.n = Math.max(0, Math.min(6, p.n + +d.s)); }); },
   editPos(d) { openSheet(posSheet(d.id)); },
-  addPosition() { const id = 'x' + uid(); change(() => T().positions.push({ id, name: 'New position', n: 1 })); openSheet(Object.assign(posSheet(id), { gone() { if (posOf(id)?.name === 'New position') change(() => { T().positions = T().positions.filter(p => p.id !== id); }); } })); $('#posname').select(); },
+  addPosition() { const id = 'x' + uid(); change(() => T().positions.push({ id, name: 'New position', n: 1 })); openSheet(Object.assign(posSheet(id), { gone() { if (posOf(id)?.name === 'New position') change(() => { T().positions = T().positions.filter(p => p.id !== id); }); } })); typeIn('#posname').select(); },
   delPos(d) { const n = posName(d.id); if (T().positions.length < 2) return toast('Keep at least one position'); closeSheet(); change(() => { T().positions = T().positions.filter(p => p.id !== d.id); }, n + ' removed'); },
   async backup() {
     const f = new File([JSON.stringify({ dumpster: 1, state: S, photos })], `dumpster-battle-backup-${new Date().toLocaleDateString('en-CA')}.json`, { type: 'application/json' });
