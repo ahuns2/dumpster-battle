@@ -72,6 +72,7 @@ const Sync = {
     if (!this.open) return;
     if (!Object.keys(this.pending).length) return this.set('ok');
     this.sent = { id: Math.random(), set: { ...this.pending } }; this.ws.send(JSON.stringify(this.sent));
+    const out = this.sent; setTimeout(() => { if (this.sent === out) this.lost(); }, 10000); // no answer: the line is dead
   },
   listen() {
     clearTimeout(this.retry); this.drop(); if (!this.code) return;
@@ -89,7 +90,7 @@ const Sync = {
       this.on.data(this.view()); this.pull(); this.flush();
     };
     ws.onclose = () => { if (ws === this.ws) this.lost(); };
-    this.beat = setInterval(() => { if (Date.now() - this.heard > 65000) return this.lost(); if (ws.readyState === 1) ws.send('ping'); }, 25000);
+    this.beat = setInterval(() => { if (Date.now() - this.heard > (this.live ? 65000 : 10000)) return this.lost(); if (ws.readyState === 1) ws.send('ping'); }, 25000);
     this.heard = Date.now();
   },
   drop() { clearInterval(this.beat); const w = this.ws; this.ws = this.sent = null; this.live = false; if (w) { w.onclose = null; try { w.close(); } catch {} } },

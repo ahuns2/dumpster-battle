@@ -47,6 +47,13 @@ with a last initial when two people in the tournament share one.
 Numbered jerseys, the court and the bracket. The crow and cat face off behind the count on the List tab.
 The owner asked to keep them, so they stay. No other animals or mascots.
 
+## Behaviour
+- Rows stay put while people are being marked. They sort again on leaving the tab.
+- Undo instead of "Are you sure?". Anything that takes a lot with it keeps its Undo until the next change.
+- Leaving a form early keeps what was typed. "Done" never throws anything away; "Cancel" is for forms with their own save button.
+- Everything that can be dragged can also be tapped.
+- The app follows the iPhone's text size, up to 1.3 times.
+
 ## Words
 - Helper text only for a format, a limit or a consequence.
 - "Team 1" once a tournament is over, the setter's name before that.

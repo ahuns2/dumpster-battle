@@ -98,6 +98,7 @@ let saving = Promise.resolve(), last = {};
 function save() { // returns how to undo what just changed
   const now = encode(S), d = diff(last, now), back = {};
   for (const k in d) back[k] = last[k] ?? null;
+  if (Object.keys(d).length) hush();
   last = now; Sync.push(d); store(); return back;
 }
 function store() {
@@ -108,23 +109,31 @@ function load(m) { // take the plan from a set of paths
   const cur = S?.cur, n = decode(m); if (!n.tours.length) n.tours = [newTour('Dumpster Battle v7')];
   S = { v: 1, ...n, cur }; S.cur = T().id;
 }
+const offline = () => Sync.code && Sync.state === 'waiting' ? '<p class="note" style="padding-bottom:8px">No connection. Scores will send when you\'re back online.</p>' : '';
 function redraw() {
   if (drag) return;
   const f = document.activeElement;
-  if (f?.id === 'peopleSearch') $('#faces').innerHTML = facesGrid(); else render();
+  if (f?.id === 'peopleSearch') $('#faces').innerHTML = facesGrid(); else if (f?.id === 'statSearch') $('#standing').innerHTML = standBody(); else render();
   if (!f?.matches?.('#sheet input, #sheet textarea')) drawSheet();
 }
-function change(fn, msg) {
-  fn(); const back = save(); render(); drawSheet();
-  if (msg) toast(msg, () => { load(apply(last, back)); save(); render(); drawSheet(); });
+// keep: the Undo stays until the next change, for anything that takes a lot with it. undone: runs after an undo.
+function change(fn, msg, { keep, undone } = {}) {
+  fn(); const back = save(); render(); drawSheet(); if (typeof msg === 'function') msg = msg();
+  if (msg) toast(msg, () => { load(apply(last, back)); save(); undone?.(); render(); drawSheet(); }, keep);
 }
-let toastT, undoFn;
-function toast(msg, undo) {
-  undoFn = undo;
-  $('#toast').innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-a="undo">Undo</button>' : ''}`;
+// Teams go by their setter, so once games are on, say so when a swap changes a team's name.
+function swap(fn) {
+  const was = Object.keys(T().games || {}).length ? T().teams.map(teamName) : null;
+  change(fn, () => { const l = was ? T().teams.map(teamName).filter((n, i) => n !== was[i]) : []; return l.length ? 'Now ' + l.join(' and ') : ''; });
+}
+let toastT, undoFn, kept;
+function toast(msg, undo, keep) {
+  undoFn = undo; kept = !!keep;
+  $('#toast').innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-a="undo">Undo</button>' : ''}${keep ? `<button data-a="hush" aria-label="Dismiss">${svg('<path d="m6.500 6.500 11 11M17.500 6.500l-11 11"/>', 18, 2.4)}</button>` : ''}`;
   $('#toast').classList.add('on');
-  clearTimeout(toastT); toastT = setTimeout(() => $('#toast').classList.remove('on'), undo ? 5000 : 2600);
+  clearTimeout(toastT); if (!keep) toastT = setTimeout(() => $('#toast').classList.remove('on'), undo ? 5000 : 2600);
 }
+function hush() { if (kept) { kept = false; $('#toast').classList.remove('on'); } }
 
 /* ---------- small pieces ---------- */
 const svg = (d, s = 24, w = 2) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -193,17 +202,19 @@ function viewList() {
     <div class="seats">${strip}</div></div>`;
   if (!ids.length) return h + `<div class="empty"><h2>Who's playing?</h2><p>Names under a heading like “Setters” get that position.</p><button class="cta" data-a="paste">Paste a list</button><button class="cta alt" data-a="add">Add people one by one</button>${Sync.available && !Sync.code ? '<button class="cta alt" data-a="crew">Join the DB Committee</button>' : ''}</div>`;
   h += `<div class="filters">${[['all', 'Everyone', ids.length], ['todo', 'To ask', n.todo], ['asked', 'Waiting on', n.asked], ['yes', 'Yes', n.yes], ['no', 'No', n.no]]
-    .map(([k, l, c]) => `<button class="chip ${ui.filter === k ? 'on' : ''}" data-a="filter" data-id="${k}">${k === 'all' ? '' : mark(k, 12)}${l} ${c}</button>`).join('')}</div>`;
-  const f = ui.filter, rank = { yes: 0, asked: 1, todo: 2 };
+    .map(([k, l, c]) => `<button class="chip ${ui.filter === k ? 'on' : ''}" aria-pressed="${ui.filter === k}" data-a="filter" data-id="${k}">${k === 'all' ? '' : mark(k, 12)}${l} ${c}</button>`).join('')}</div>`;
+  const f = ui.filter, rank = { yes: 0, asked: 1, todo: 2, no: 3 };
+  // Rows keep their place while you mark people, so the next tap lands on the right person.
+  if (ui.held?.of !== t.id) ui.held = { of: t.id }; for (const i of ids) ui.held[i] ??= t.entries[i].status;
   const groups = [...t.positions, { id: null, name: 'No position yet', n: 0 }];
   for (const p of groups) {
     const all = ids.filter(i => (posOf(t.entries[i].pos)?.id ?? null) === p.id);
     const show = all.filter(i => f === 'all' ? t.entries[i].status !== 'no' : t.entries[i].status === f)
-      .sort((a, b) => rank[t.entries[a].status] - rank[t.entries[b].status] || byName(a, b));
+      .sort((a, b) => rank[ui.held[a]] - rank[ui.held[b]] || byName(a, b));
     if (!show.length && (f !== 'all' || !p.id)) continue;
     const need = p.n * t.teams.length, listed = all.filter(i => t.entries[i].status !== 'no').length;
     const gap = need - listed;
-    h += `<section class="group" id="g-${esc(p.id)}"><div class="gh"><h2>${esc(p.name)}</h2>${p.id && f === 'all' ? `<span>${gap > 0 ? `<b class="short">${gap} more to find</b>` : gap < 0 ? plural(-gap, 'extra') : 'Enough listed'}</span>` : ''}</div>${show.map(entryRow).join('')}
+    h += `<section class="group" id="g-${esc(p.id)}"><div class="gh"><h2>${esc(p.name)}</h2>${p.id && f === 'all' ? `<span>${gap > 0 ? `<b class="short">${gap} more to find</b>` : gap < 0 ? `${listed} listed for ${need}` : 'Enough listed'}</span>` : ''}</div>${show.map(entryRow).join('')}
       ${f === 'all' && p.id && gap > 0 ? `<button class="open" data-a="add" data-id="${esc(p.id)}"><i>${svg(I.plus, 18)}</i>Add ${/^[aeiou]/i.test(p.name) ? 'an' : 'a'} ${esc(p.name.toLowerCase())}</button>` : ''}</section>`;
   }
   if (f === 'all' && n.no) h += `<section class="group gone"><div class="gh"><h2>In the dumpster</h2><span>${n.no}</span></div>${of('no').map(entryRow).join('')}</section>`;
@@ -215,7 +226,7 @@ function entryRow(id) {
   const sub = e.status === 'no' ? posName(e.pos) : also.length ? 'Also ' + also.join(', ').toLowerCase() : '', word = e.status === 'asked' ? 'Asked' : '';
   const b = (s, l, c = '') => `<button class="btn ${c}" data-a="status" data-id="${id}" data-s="${s}" aria-label="${esc(P(id).name)}: ${l}">${svg(MARK[s], 16, s === 'asked' ? 2.2 : 3)}${l}</button>`;
   const act = e.status === 'todo' ? b('asked', 'Ask', 'to-asked') : e.status === 'asked' ? b('no', 'No', 'to-no') + b('yes', 'Yes', 'to-yes')
-    : `<button class="btn is-${e.status}" data-a="person" data-id="${id}">${svg(MARK[e.status], 15, 3)}${STATUS[e.status]}</button>`;
+    : `<button class="btn to-${e.status}" data-a="person" data-id="${id}" aria-label="${esc(P(id).name)}: ${STATUS[e.status]}">${svg(MARK[e.status], 15, 3)}${STATUS[e.status]}</button>`;
   return `<div class="row s-${e.status}"><button class="who" data-a="person" data-id="${id}"><span class="fm">${face(id)}${mark(e.status)}</span><span><span class="nm">${esc(P(id).name)}</span>${word ? `<span class="sub wd">${word}</span>` : ''}${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span></button><div class="act">${act}</div></div>`;
 }
 
@@ -266,11 +277,11 @@ const ranks = () => Object.fromEntries(coming().filter(i => T().entries[i].r != 
 function viewRank() {
   const t = T(); if (ui.rank !== 'all' && !posOf(ui.rank)) ui.rank = 'all';
   const ids = coming(ui.rank), done = ids.filter(i => t.entries[i].r != null).length;
-  const h = `<header class="top">${titleBar('')}</header><div class="filters">${[{ id: 'all', name: 'Everyone' }, ...t.positions].map(p => `<button class="chip ${ui.rank === p.id ? 'on' : ''}" data-a="rankBy" data-id="${esc(p.id)}">${esc(p.name)}${p.id === 'all' ? '' : 's'}</button>`).join('')}</div>`;
+  const h = `<header class="top">${titleBar('')}</header><div class="filters">${[{ id: 'all', name: 'Everyone' }, ...t.positions].map(p => `<button class="chip ${ui.rank === p.id ? 'on' : ''}" aria-pressed="${ui.rank === p.id}" data-a="rankBy" data-id="${esc(p.id)}">${esc(p.name)}${p.id === 'all' ? '' : 's'}</button>`).join('')}</div>`;
   if (!ids.length) return h + `<div class="empty"><h2>No one to rank yet</h2><p>People show up here once they say yes.</p></div>`;
   return h + `<section class="group">${done < ids.length ? '<p class="note" style="padding-bottom:6px">Tap people from strongest to weakest.</p>' : ''}<div id="ranks">${ids.map((i, k) => {
     const ok = t.entries[i].r != null, body = `<b class="num">${ok ? k + 1 : '–'}</b>${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc(posName(t.entries[i].pos))}</span></span>`;
-    return `<div class="row rk ${ok ? '' : 'todo'}" data-id="${i}">${ok ? `<div class="who">${body}</div>` : `<button class="who" data-a="rankNext" data-id="${i}" aria-label="Rank ${esc(P(i).name)} next">${body}</button>`}<button class="handle" aria-label="Move ${esc(P(i).name)}. Use the up and down arrow keys.">${svg('<path d="M5 9h14M5 15h14"/>', 24, 1.8)}</button></div>`;
+    return `<div class="row rk ${ok ? '' : 'todo'}" data-id="${i}">${ok ? `<button class="who" data-a="rankPick" data-id="${i}" aria-expanded="${ui.up === i}" aria-label="${k + 1}, ${esc(P(i).name)}">${body}</button>` : `<button class="who" data-a="rankNext" data-id="${i}" aria-label="Rank ${esc(P(i).name)} next">${body}</button>`}${ok && ui.up === i ? `<span class="step"><button data-a="rankMove" data-id="${i}" data-s="-1" aria-label="Move ${esc(P(i).name)} up" ${k ? '' : 'disabled'}>${svg('<path d="M12 19V5M6 11l6-6 6 6"/>', 19, 2.4)}</button><button data-a="rankMove" data-id="${i}" data-s="1" aria-label="Move ${esc(P(i).name)} down" ${k < done - 1 ? '' : 'disabled'}>${svg('<path d="M12 5v14M6 13l6 6 6-6"/>', 19, 2.4)}</button></span>` : ''}<button class="handle" ${ok && ui.up === i ? 'hidden' : ''} aria-label="Move ${esc(P(i).name)}. Use the up and down arrow keys.">${svg('<path d="M5 9h14M5 15h14"/>', 24, 1.8)}</button></div>`;
   }).join('')}</div>${done ? '<button class="text" data-a="clearRanks">Clear this ranking</button>' : ''}</section><div class="pad"></div>`;
 }
 function moveRank(ids, from, to) {
@@ -283,7 +294,7 @@ function moveRank(ids, from, to) {
 let drag = null;
 function dragTo(y) {
   const d = drag, m = $('#main'); d.y = y;
-  const dy = y - d.y0 + m.scrollTop - d.s0, to = d.to = Math.max(0, Math.min(d.rows.length - 1, d.from + Math.round(dy / d.h)));
+  const dy = (y - d.y0) / Z + m.scrollTop - d.s0, to = d.to = Math.max(0, Math.min(d.rows.length - 1, d.from + Math.round(dy / d.h)));
   d.rows.forEach((r, i) => { r.style.transform = i === d.from ? `translateY(${dy}px)` : i > d.from && i <= to ? `translateY(${-d.h}px)` : i < d.from && i >= to ? `translateY(${d.h}px)` : ''; });
 }
 document.addEventListener('pointerdown', e => {
@@ -422,7 +433,7 @@ const setLine = (g, s) => { const l = setsIn(g.r); return needSets(g) > 1 && l.l
 const side = (x, extra = '') => `<span class="tm" style="--t:${KINDS[x.k].bg}">${emblem(x.k, 20)}<span class="nm">${esc(shortName(x))}</span>${extra}</span>`;
 const gameRow = (g, live = true) => {
   const [a, b] = pair(g), c = s => g.w ? (g.w === s ? 'won1' : 'lost1') : '', on = !g.w && setsIn(g.r).length;
-  const body = `<span class="vs">${[[a, 'a'], [b, 'b']].map(([x, s]) => `<span class="${c(s)}">${side(x, `<span class="sets">${setLine(g, s)}</span><b>${points(g, s)}</b>`)}</span>`).join('')}</span><span class="${on ? 'live' : 'note'}">${g.w ? 'Final' : on ? 'Playing' : live ? 'Score' : ''}</span>`;
+  const body = `<span class="vs">${[[a, 'a'], [b, 'b']].map(([x, s]) => `<span class="${c(s)}">${side(x, `<span class="sets">${setLine(g, s)}</span><b>${points(g, s)}</b>`)}</span>`).join('')}</span><span class="${on ? 'live' : 'note'}">${g.w ? 'Final' : on ? live && inOrder(g) ? 'Not final' : 'Playing' : live ? 'Score' : ''}</span>`;
   return live ? `<button class="row game" data-a="game" data-id="${g.id}">${body}</button>` : `<div class="row game">${body}</div>`;
 };
 const poolTableHtml = () => {
@@ -432,7 +443,7 @@ const poolTableHtml = () => {
 const poolHtml = live => { let at = 0; return poolGames().map(g => `${g.round !== at ? `<span class="lab">Round ${at = g.round}</span>` : ''}${gameRow(g, live)}`).join(''); };
 function bracketHtml(live = true) {
   const b = bracket(); if (!b) return '<p class="note">Add at least two teams first.</p>';
-  const gap = 18, room = Math.min(innerWidth, 620) - 36, w = Math.max(104, Math.min(170, Math.floor((room - (b.cols - 1) * gap) / b.cols))), slot = 92, h = 62, lowGap = b.size > 2 ? 30 : 0;
+  const gap = 18, room = Math.min(innerWidth, 620) / Z - 36, w = Math.max(104, Math.min(170, Math.floor((room - (b.cols - 1) * gap) / b.cols))), slot = 92, h = 62, lowGap = b.size > 2 ? 30 : 0;
   const X = g => g.col * (w + gap), Y = g => 26 + g.y * slot + (g.side === 'l' ? lowGap : g.side === 'f' ? lowGap / 2 : 0);
   const H = 26 + (b.size > 2 ? b.size / 2 + Math.max(1, b.size / 4) : 1) * slot + lowGap, W = b.cols * (w + gap) - gap;
   const lines = b.shown.filter(g => g.to && !g.to.skip).map(g => { const x = X(g) + w, y = Y(g), m = X(g.to) - gap / 2, y2 = Y(g.to) + (Y(g) < Y(g.to) - 1 ? -14 : Y(g) > Y(g.to) + 1 ? 14 : 0); return `<path d="M${x} ${y}H${m}V${y2}H${X(g.to)}"${g.w ? ' class="on"' : ''}/>`; }).join('');
@@ -446,7 +457,7 @@ const boSeg = () => `<span class="lab">Bracket matches</span><div class="seg">${
 const champHtml = b => b?.champ ? `<div class="champ" style="--t:${KINDS[b.champ.k].bg}">${emblem(b.champ.k, 46)}<span><small>${esc(T().name)} champions</small><b>${esc(teamName(b.champ))}</b></span></div>` : '';
 function viewPlay() {
   const t = T(), on = started(), tab = ui.play || (on ? 'bracket' : 'pool');
-  const h = `<header class="top">${titleBar(`<button class="round" data-a="players" aria-label="Share with players">${svg('<path d="M12 15V4M7.500 8.500 12 4l4.500 4.500M5 13v6.500h14V13"/>', 23, 2.2)}</button>`)}</header><div class="playtabs"><div class="seg">${[['pool', 'Pool play'], ['bracket', 'Bracket'], ['extras', 'Notes, photos']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" aria-pressed="${tab === k}" data-a="playTab" data-id="${k}">${l}</button>`).join('')}</div></div>`;
+  const h = `<header class="top">${titleBar(`<button class="round" data-a="players" aria-label="Share with players">${svg('<path d="M12 15V4M7.500 8.500 12 4l4.500 4.500M5 13v6.500h14V13"/>', 23, 2.2)}</button>`)}${offline()}</header><div class="playtabs"><div class="seg">${[['pool', 'Pool play'], ['bracket', 'Bracket'], ['extras', 'Notes, photos']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" aria-pressed="${tab === k}" data-a="playTab" data-id="${k}">${l}</button>`).join('')}</div></div>`;
   if (tab === 'extras') return h + `<section class="group">${extras(t)}</section><div class="pad"></div>`;
   if (t.teams.length < 2) return h + '<div class="empty"><h2>Not enough teams</h2><p>Add at least two teams to set up games.</p></div>';
   if (tab === 'pool') {
@@ -464,15 +475,27 @@ const seedSheet = () => {
   const l = seedIds.map(i => T().teams.find(x => x.id === i)).filter(Boolean), left = poolGames().filter(g => !g.w).length;
   return head('Start the bracket', 'Cancel') + `${left ? `<p class="note">${plural(left, 'pool game')} still ${left === 1 ? 'has' : 'have'} no final score.</p>` : ''}${l.map((x, i) => `<div class="row"><b class="num">${i + 1}</b>${side(x)}<button class="btn" data-a="seedUp" data-id="${i}" aria-label="Move ${esc(teamName(x))} up" ${i ? '' : 'disabled'}>${svg('<path d="M12 19V5M6 11l6-6 6 6"/>', 18, 2.4)}</button></div>`).join('')}${boSeg()}<button class="cta" style="margin-top:18px" data-a="startBracket">Lock in seeds and start</button>`;
 };
-const finalText = g => {
-  const w = ahead(g.r); if (!w) return 'Save as final';
-  const p = setsIn(g.r), s = needSets(g) > 1 && p.length > 1 ? setWins(g.r) : p[0]; return `${inOrder(g) ? 'Final' : 'End early'}: ${esc(shortName(pair(g)[w === 'a' ? 0 : 1]))} ${Math.max(...s)}–${Math.min(...s)}`;
+let setAt = 0; // the set on screen. It stays put when a set ends, so the last point can be taken back.
+const ptsAt = (g, i) => [g.r?.['a' + i] || 0, g.r?.['b' + i] || 0], overAt = (g, i) => setOver(ptsAt(g, i), goal(g, i));
+const setFor = g => Math.max(...wonSets(g)) >= needSets(g) ? setsIn(g.r).length - 1 : [0, 1, 2].find(i => !overAt(g, i)) ?? 0;
+const finish = g => {
+  const w = ahead(g.r), p = setsIn(g.r), s = needSets(g) > 1 && p.length > 1 ? setWins(g.r) : p[0];
+  const text = w && `${esc(shortName(pair(g)[w === 'a' ? 0 : 1]))} ${Math.max(...s)}–${Math.min(...s)}`;
+  if (inOrder(g)) return `<button class="cta" id="finalBtn" data-a="finalScore" data-id="${g.id}">Final: ${text}</button>`;
+  const next = overAt(g, setAt) && Math.max(...wonSets(g)) < needSets(g) ? [0, 1, 2].find(i => !overAt(g, i)) : null;
+  return (next != null ? `<button class="cta" data-a="setTo" data-s="${next}">${Math.max(...ptsAt(g, next)) ? 'Go to' : 'Start'} set ${next + 1}</button>` : '') +
+    (w ? `<button class="text" id="finalBtn" data-a="finalScore" data-id="${g.id}">End early: ${text}</button>` : '');
 };
 const gameSheet = id => () => {
   const g = findGame(id), [a, b] = g ? pair(g) : []; if (!a || !b) return head('Game') + '<p class="note">The teams for this game changed.</p>';
-  const r = g.r || {}, n = needSets(g) > 1 ? 3 : 1, done = !!g.w, at = Math.max(...wonSets(g)) >= needSets(g) ? -1 : [0, 1, 2].find(i => !setOver([r['a' + i] || 0, r['b' + i] || 0], goal(g, i)));
-  return head(g.name || (g.n ? 'Game ' + g.n : 'Pool play')) + Array.from({ length: n }, (_, i) => `${n > 1 ? `<span class="lab">Set ${i + 1}, to ${goal(g, i)}${i === 2 ? ' if needed' : ''}</span>` : ''}<div class="two score">${[[a, 'a'], [b, 'b']].map(([x, s]) => `<div>${i ? '' : side(x)}<input inputmode="numeric" pattern="[0-9]*" maxlength="2" data-f="score" data-id="${id}" data-s="${s + i}" value="${r[s + i] ?? ''}" placeholder="0" aria-label="${esc(teamName(x))} points" ${done ? 'disabled' : ''}>${done || i !== at ? '' : `<div class="pm"><button data-a="point" data-id="${id}" data-s="${s + i}" data-n="-1" aria-label="Take a point from ${esc(teamName(x))}">−</button><button data-a="point" data-id="${id}" data-s="${s + i}" data-n="1" aria-label="Point for ${esc(teamName(x))}">+1</button></div>`}</div>`).join('')}</div>`).join('') +
-    (done ? `<button class="cta alt" style="margin-top:18px" data-a="fixScore" data-id="${id}">Fix this score</button>` : `<button class="cta ${inOrder(g) ? '' : 'alt'}" id="finalBtn" style="margin-top:18px" data-a="finalScore" data-id="${id}">${finalText(g)}</button>${T().pub ? '<p class="note" style="margin-top:8px">Players see the score as you go.</p>' : ''}`);
+  const r = g.r || {}, n = needSets(g) > 1 ? 3 : 1, done = !!g.w, l = [[a, 'a'], [b, 'b']]; setAt = Math.min(setAt, n - 1);
+  const line = i => { const [p, q] = ptsAt(g, i), t = `<span style="flex:1">Set ${i + 1}</span><span class="note">${esc(tightName(a))} ${p}, ${esc(tightName(b))} ${q}</span>`; return p || q ? done ? `<div class="row">${t}</div>` : `<button class="row" data-a="setTo" data-s="${i}">${t}<span class="btn link" style="line-height:36px">Edit</span></button>` : ''; };
+  const lines = (from, to) => { let h = ''; for (let i = from; i < to; i++) h += line(i); return h; };
+  const top = head(g.name || (g.n ? 'Game ' + g.n : 'Pool play'));
+  if (done && n > 1) return top + `<div class="two score">${l.map(([x, s]) => `<div>${side(x)}<b class="won-n">${setWins(r)[s === 'a' ? 0 : 1]}</b></div>`).join('')}</div>${lines(0, n)}<button class="cta alt" style="margin-top:18px" data-a="fixScore" data-id="${id}">Fix this score</button>`;
+  const i = setAt, over = overAt(g, i);
+  return top + offline() + lines(0, i) + (n > 1 ? `<span class="lab">Set ${i + 1}, to ${goal(g, i)}</span>` : '') + `<div class="two score">${l.map(([x, s]) => `<div>${side(x)}<input inputmode="numeric" pattern="[0-9]*" maxlength="2" data-f="score" data-id="${id}" data-s="${s + i}" value="${r[s + i] ?? ''}" placeholder="0" aria-label="${esc(teamName(x))} points" ${done ? 'disabled' : ''}>${done ? '' : `<div class="pm"><button data-a="point" data-id="${id}" data-s="${s + i}" data-n="-1" aria-label="Take a point from ${esc(teamName(x))}">−</button><button data-a="point" data-id="${id}" data-s="${s + i}" data-n="1" aria-label="Point for ${esc(teamName(x))}" ${over ? 'disabled' : ''}>+1</button></div>`}</div>`).join('')}</div>` +
+    (done ? `<button class="cta alt" style="margin-top:18px" data-a="fixScore" data-id="${id}">Fix this score</button>` : `<div id="fin">${finish(g)}</div>${T().pub ? '<p class="note" style="margin-top:8px">Players see the score as you go.</p>' : ''}`) + (n > 1 && lines(i + 1, n) ? `<div style="height:14px"></div>${lines(i + 1, n)}` : '');
 };
 function setPoint(id, key, v) {
   const g = findGame(id), [a, b] = g ? pair(g) : []; if (!a || !b || g.w) return;
@@ -490,6 +513,8 @@ const extras = t => {
 const tourOf = id => S.tours.find(t => t.id === id);
 const noteSheet = (tid, id) => () => { const n = tourOf(tid)?.notes?.[id]; return head('Note', 'Done') + (n ? `<textarea id="noteText" data-f="note" data-t="${tid}" data-id="${id}" rows="9" maxlength="4000" aria-label="Note">${esc(n.text)}</textarea><button class="text red" style="margin-top:10px" data-a="delNote" data-t="${tid}" data-id="${id}">Delete note</button>` : '<p class="note">Deleted</p>'); };
 const picSheet = (tid, id) => () => { const p = photos[id]; return head('Photo') + (tourOf(tid)?.pics?.[id] ? `${p ? `<img class="shot" src="${esc(p.full)}" alt="">` : '<p class="note">Still loading</p>'}<button class="cta" style="margin-top:14px" data-a="sharePic" data-id="${id}" ${p ? '' : 'disabled'}>Share or save</button><button class="text red" style="margin-top:8px" data-a="delPic" data-t="${tid}" data-id="${id}">Delete photo</button>` : '<p class="note">Deleted</p>'); };
+// An undo can come after the shared copy of a photo is gone, so send this phone's copy again.
+const resend = id => { if (photos[id]) { photos[id].dirty = true; DB.set('photo:' + id, photos[id]).catch(() => {}); } };
 const hasPic = id => S.tours.some(t => t.pics?.[id]);
 let picsFor;
 async function addPics(files) {
@@ -521,9 +546,12 @@ function myGame() {
   const other = g && pair(g).find(x => x !== team), won = started() && bracket().champ === team;
   return `<div class="champ" style="--t:${KINDS[team.k].bg}">${emblem(team.k, 40)}<span><small>You're on ${esc(teamName(team))}</small><b>${won ? 'Champions' : g ? (setsIn(g.r).length ? 'Playing ' : 'Next: ') + esc(shortName(other)) : 'No game set yet'}</b></span></div>`;
 }
+let got = false; // has anything arrived from the committee since opening?
+const loading = () => got || S.tours.some(x => x.done || x.pub) ? '' : `<p class="note">${Sync.state === 'waiting' ? "No connection. Scores will show once you're back online." : 'Loading scores'}</p>`;
 function viewLive() {
   const t = S.tours.find(x => !x.done && x.pub);
   if (Sync.state === 'missing' || !Sync.code) return playerHead('Dumpster Battle') + '<div class="empty"><h2>This link isn\'t working</h2><p>It may have been turned off. Ask the DB Committee for a new one.</p></div>';
+  if (!t && loading()) return `<header class="top"><div class="bar"><h1 class="title">Dumpster Battle</h1></div>${loading()}</header>`;
   if (!t) return playerHead('Dumpster Battle') + `<div class="empty"><h2>${past().length ? 'No tournament on right now' : 'Nothing here yet'}</h2><p>Teams, scores and the bracket show up here once the DB Committee shares the next one.</p></div>`;
   return within(t, () => {
     const on = started(), any = poolGames().some(g => g.r), tab = ['teams', 'pool', 'bracket'].includes(ui.play) ? ui.play : on ? 'bracket' : any ? 'pool' : 'teams', b = bracket();
@@ -535,8 +563,9 @@ function viewLive() {
   });
 }
 function viewStats() {
+  if (loading()) return `<header class="top"><div class="bar"><h1 class="title">Stats</h1></div>${loading()}</header>`;
   const mine = me && P(me);
-  return playerHead('Stats') + `<section class="group" style="padding-top:8px">${mine ? `<button class="row" data-a="person" data-id="${me}">${face(me)}<span style="flex:1"><span class="nm">${esc(mine.name)}</span><span class="sub">That's you</span></span><span class="btn link" style="line-height:36px">My teams</span></button>${recordOf(me)}<div style="height:18px"></div>` : Object.keys(S.people).length ? '<p class="note" style="margin-bottom:12px">Tap your name, then “This is me”, to keep your stats up top.</p>' : ''}${standBody()}${past().length ? '<button class="text" data-a="pairs">Who has played together most</button>' : ''}</section><div class="pad"></div>`;
+  return playerHead('Stats') + `<section class="group" style="padding-top:8px">${mine ? `<button class="row" data-a="person" data-id="${me}">${face(me)}<span style="flex:1"><span class="nm">${esc(mine.name)}</span><span class="sub">That's you</span></span><span class="btn link" style="line-height:36px">My teams</span></button>${recordOf(me)}<div style="height:18px"></div>` : Object.keys(S.people).length ? '<p class="note" style="margin-bottom:12px">Tap your name, then “This is me”, to keep your stats up top.</p>' : ''}${Object.keys(S.people).length ? `<input class="search" style="margin-bottom:12px" id="statSearch" type="search" placeholder="Find your name" aria-label="Find your name" value="${esc(ui.sq || '')}">` : ''}<div id="standing">${standBody()}</div>${past().length ? '<button class="text" data-a="pairs">Who has played together most</button>' : ''}</section><div class="pad"></div>`;
 }
 const viewPast = () => playerHead('Past tournaments') + `<section class="group" style="padding-top:8px">${past().map(t => `<button class="row" data-a="past" data-id="${t.id}"><span style="flex:1"><span class="nm">${esc(t.name)}</span><span class="sub">${esc([shortDate(t.date), t.where].filter(Boolean).join(' at '))}</span><span class="sub">${esc(winners(t) ? 'Won by ' + winners(t) : '')}</span></span><span class="btn link" style="line-height:36px">See teams</span></button>`).join('') || '<p class="note">None yet.</p>'}<span class="lab" style="margin-top:28px">Appearance</span>${themeSeg()}</section><div class="pad"></div>`;
 const playerSheet = id => () => P(id) ? head(P(id).name) + `<div class="face">${face(id)}<button class="btn" data-a="me" data-id="${id}" aria-pressed="${me === id}">${me === id ? 'Not me' : 'This is me'}</button></div>${careerOf(id)}` : head('Removed');
@@ -579,7 +608,13 @@ function facesGrid() {
     ${miss && !ui.q ? `<p class="note" style="padding:12px 18px 0">${miss} of ${all.length} still ${miss === 1 ? 'needs' : 'need'} a photo.</p>` : ''}${groups ? groups.map(([p, l]) => `<h2 class="ph">${esc(p ? posName(p) : 'No position yet')}<span>${l.length}</span></h2>${block(l)}`).join('') : block(ids)}${ids.length ? '' : '<p class="empty note">No one by that name.</p>'}`;
 }
 
+// Redrawing replaces every button, so find the one that had focus again. VoiceOver and keyboards depend on it.
+const whereIs = el => el?.matches?.('button[data-a]') ? [`button[data-a="${el.dataset.a}"]${['id', 's', 't', 'n'].filter(k => el.dataset[k] != null).map(k => `[data-${k}="${CSS.escape(el.dataset[k])}"]`).join('')}`, el.dataset.id && `button[data-id="${CSS.escape(el.dataset.id)}"]`] : null;
+const refocus = (box, at) => { if (!at) return; const el = box.querySelector(at[0]) || at[1] && box.querySelector(at[1]); el?.focus({ preventScroll: true }); };
+const focusIn = box => box.contains(document.activeElement) ? whereIs(document.activeElement) : null;
+
 function render() {
+  const at = focusIn($('#app'));
   const keep = ['.seats', '.filters', '.tray', '.board', '.teambar', '.brk'].map(q => [q, $(q)?.scrollLeft]);
   $('#main').innerHTML = { list: viewList, rank: viewRank, teams: viewTeams, play: viewPlay, people: viewPeople, live: viewLive, stats: viewStats, past: viewPast }[ui.tab]();
   $('#tabs').innerHTML = (WATCH ? [['live', 'Game day', I.play], ['stats', 'Stats', I.rank], ['past', 'Past', I.list]] : [['list', 'List', I.list], ['rank', 'Rank', I.rank], ['teams', 'Teams', I.court], ['play', 'Game day', I.play], ['people', 'People', I.people]])
@@ -590,23 +625,53 @@ function render() {
     const l = document.createElement('i'); l.className = 'attack';
     l.style.top = (c.children[2].offsetTop + Math.max(...[0, 1, 2].map(i => c.children[i].offsetHeight)) + 9) + 'px'; c.append(l);
   }
+  refocus($('#app'), at);
 }
 
 /* ---------- sheets ---------- */
-const head = (t, done = sheets.length > 1 ? 'Back' : 'Done') => `<div class="sh"><h2>${esc(t)}</h2><button class="done" data-a="close">${done}</button></div>`;
+const head = (t, done = sheets.length > 1 ? 'Back' : 'Done') => `<div class="sh"><h2 id="sheetTitle">${esc(t)}</h2><button class="done" data-a="close">${done}</button></div>`;
 let lastFocus;
 function openSheet(fn) {
-  if (!sheets.length) lastFocus = document.activeElement;
+  if (!sheets.length) lastFocus = whereIs(document.activeElement);
+  if (WATCH && !sheets.length && !history.state?.sheet) history.pushState({ sheet: 1 }, ''); // so Back closes the sheet, not the page
   if (sheets.length) sheets.at(-1).y = $('#sheetBody').scrollTop;
   cal = null; sheets.push(fn); drawSheet(); $('#sheetBody').scrollTop = 0;
-  document.body.classList.add('sheeton'); $('#sheet').style.transform = ''; $('#sheet').focus({ preventScroll: true });
+  document.body.classList.add('sheeton'); $('#app').inert = true; $('#sheet').style.transform = ''; $('#sheet').focus({ preventScroll: true }); awake();
 }
 function closeSheet(all) {
   document.activeElement?.blur?.(); cal = null;
-  sheets = all ? [] : sheets.slice(0, -1);
-  if (sheets.length) { drawSheet(); $('#sheetBody').scrollTop = sheets.at(-1).y || 0; } else { document.body.classList.remove('sheeton'); $('#sheet').style.transform = ''; lastFocus?.focus?.({ preventScroll: true }); }
+  const shut = all ? sheets : sheets.slice(-1); sheets = all ? [] : sheets.slice(0, -1);
+  if (sheets.length) { drawSheet(); $('#sheetBody').scrollTop = sheets.at(-1).y || 0; } else { document.body.classList.remove('sheeton'); $('#app').inert = false; $('#sheet').style.transform = ''; refocus($('#app'), lastFocus); }
+  awake(); for (const f of shut) f.gone?.();
 }
-function drawSheet() { if (sheets.length) $('#sheetBody').innerHTML = sheets.at(-1)(); }
+// A tap outside or a pull down closes everything, but not over a team list that hasn't been saved.
+function leave() { if (sheets.at(-1) === mendTextSheet && tourOf(mend.id) && mend.text !== teamsAsText(tourOf(mend.id))) return toast('Save or cancel your changes first'); closeSheet(true); }
+function drawSheet() {
+  if (!sheets.length) return; const at = focusIn($('#sheetBody'));
+  $('#sheetBody').innerHTML = sheets.at(-1)(); $('#sheet').classList.toggle('tall', !!sheets.at(-1).tall); refocus($('#sheetBody'), at);
+}
+// Phones lock partway through a set, so keep the screen on while a game is open.
+let lock = null;
+async function awake() {
+  const want = () => !document.hidden && sheets.some(f => f.game);
+  if (!want()) { lock?.release?.().catch(() => {}); lock = null; return; }
+  if (lock || !navigator.wakeLock) return; lock = {};
+  try { const l = lock = await navigator.wakeLock.request('screen'); l.addEventListener('release', () => { if (lock === l) lock = null; }); if (!want()) awake(); } catch { lock = null; }
+}
+// Follow the iPhone's text size setting, up to 1.3 times. Past that the team board stops being readable at a glance.
+let Z = 1;
+function setZoom(z) { if (z === Z) return false; Z = z; $('#main').style.zoom = $('#sheetBody').style.zoom = z === 1 ? '' : z; return true; }
+function sizeText() {
+  if (!CSS.supports('font', '-apple-system-body')) return false;
+  const e = document.createElement('i'); e.style.cssText = 'font:-apple-system-body;position:absolute;visibility:hidden'; document.body.append(e);
+  const px = parseFloat(getComputedStyle(e).fontSize); e.remove(); return setZoom(Math.max(1, Math.min(1.3, px / 17)) || 1);
+}
+// Sit the sheet on top of the keyboard, whichever way iOS has scrolled the page behind it.
+function dodgeKeys() {
+  const v = window.visualViewport, on = v && v.scale < 1.05 && innerHeight - v.height > 120 && document.activeElement?.matches?.('input, textarea'), st = document.documentElement.style;
+  st.setProperty('--kb', (on ? Math.max(0, innerHeight - v.height - v.offsetTop) : 0) + 'px'); st.setProperty('--room', on ? v.height + 'px' : '100%');
+  if (on && document.activeElement.closest('#sheet')) document.activeElement.scrollIntoView({ block: 'nearest' });
+}
 const chips = (a, id, on) => `<div class="wrap">${T().positions.map(p => `<button class="chip ${on(p.id) ? 'on' : ''}" aria-pressed="${!!on(p.id)}" data-a="${a}" data-id="${id}" data-s="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`;
 
 const personSheet = id => () => {
@@ -620,7 +685,7 @@ const personSheet = id => () => {
     <div style="margin-top:20px">${e ? `<button class="text red" data-a="unlist" data-id="${id}">Take off this list</button>` : `<button class="cta" data-a="enlist" data-id="${id}">Add to ${esc(T().name)}</button><button class="text red" style="margin-top:8px" data-a="delPerson" data-id="${id}">Delete person</button>${together().played[id] ? '<p class="note">This also takes them out of past tournaments.</p>' : ''}`}</div>`;
 };
 
-let add = { q: '', pos: null };
+let add = { q: '', pos: null, now: [] };
 const addSheet = () => head(add.pos ? 'Add ' + posName(add.pos).toLowerCase() + 's' : 'Add people') +
   `<input id="addName" data-f="addq" placeholder="Name" aria-label="Name" value="${esc(add.q)}" autocomplete="off" autocapitalize="words" enterkeyhint="done">
   <span class="lab">Position</span><div id="addPos">${addPos()}</div><div id="addList">${addList()}</div>`;
@@ -630,6 +695,7 @@ function addList() {
   const ids = Object.keys(S.people).filter(i => !t.entries[i] && P(i).name.toLowerCase().includes(q) && (q || !add.pos || P(i).pos === add.pos || !P(i).pos || (P(i).also || []).includes(add.pos))).sort(byName);
   const exact = Object.keys(S.people).find(i => P(i).name.toLowerCase() === q);
   return `${q && !exact ? `<button class="cta" style="margin-top:16px" data-a="addNew">Add “${esc(add.q.trim())}”</button>` : ''}${q && exact && t.entries[exact] ? `<p class="note" style="margin-top:14px">${esc(P(exact).name)} is already on the list.</p>` : ''}
+    ${!q && add.now.some(i => t.entries[i]) ? `<span class="lab">Just added</span>${add.now.filter(i => t.entries[i]).map(i => `<div class="row"><span class="who">${face(i)}<span class="nm">${esc(P(i).name)}</span></span><div class="act">${['asked', 'yes'].map(k => { const on = t.entries[i].status === k; return `<button class="btn ${on ? 'is' : 'to'}-${k}" aria-pressed="${on}" aria-label="${esc(P(i).name)}: ${STATUS[k]}" data-a="status" data-id="${i}" data-s="${on ? 'todo' : k}">${svg(MARK[k], 16, k === 'asked' ? 2.2 : 3)}${STATUS[k]}</button>`; }).join('')}</div></div>`).join('')}` : ''}
     ${ids.length ? `<span class="lab">People you've added before</span>${ids.map(i => `<button class="row" data-a="addOld" data-id="${i}">${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc(about(i))}</span></span><span class="btn link" style="line-height:36px">Add</span></button>`).join('')}` : ''}
     ${q && exact ? `<button class="text" style="margin-top:10px" data-a="addTwin">Add a different ${esc(P(exact).name)}</button>` : ''}
     ${q ? '' : `<button class="text" style="margin-top:14px" data-a="paste">Paste a whole list</button>`}`;
@@ -670,12 +736,16 @@ let standBy = 'wins';
 const standSheet = () => head('Standings') + standBody();
 const standBody = () => {
   const m = results(), ids = Object.keys(m).sort((a, b) => (standBy === 'wins' ? m[b].wins - m[a].wins || m[a].avg - m[b].avg : m[a].avg - m[b].avg || m[b].list.length - m[a].list.length || m[b].wins - m[a].wins) || byName(a, b));
-  if (!ids.length) return WATCH ? '<p class="note">No results yet.</p>' : `<p class="note">Set how the teams placed in a past tournament and this fills in.</p>${past().map(t => `<button class="row" data-a="past" data-id="${t.id}"><span style="flex:1">${esc(t.name)}</span><span class="btn link" style="line-height:36px">Add results</span></button>`).join('') || '<button class="cta" style="margin-top:14px" data-a="addPast">Add a past tournament</button>'}`;
+  // Players can find themselves here, even before their first result.
+  const q = WATCH ? (ui.sq || '').trim().toLowerCase() : '', hit = i => P(i).name.toLowerCase().includes(q), rest = WATCH ? Object.keys(S.people).filter(i => !m[i] && hit(i)).sort(byName) : [];
+  const more = rest.length ? `<span class="lab">No results yet</span>${rest.map(i => `<button class="row" data-a="person" data-id="${i}">${face(i)}<span class="nm" style="flex:1">${esc(P(i).name)}</span></button>`).join('')}` : '';
+  if (!ids.length) return WATCH ? more || '<p class="note">No results yet.</p>' : `<p class="note">Set how the teams placed in a past tournament and this fills in.</p>${past().map(t => `<button class="row" data-a="past" data-id="${t.id}"><span style="flex:1">${esc(t.name)}</span><span class="btn link" style="line-height:36px">Add results</span></button>`).join('') || '<button class="cta" style="margin-top:14px" data-a="addPast">Add a past tournament</button>'}`;
   const val = i => standBy === 'wins' ? m[i].wins : m[i].avg.toFixed(1); let no = 0, prev;
   return `<div class="seg">${[['wins', 'Most wins'], ['avg', 'Best average finish']].map(([k, l]) => `<button class="${standBy === k ? 'on' : ''}" aria-pressed="${standBy === k}" data-a="standBy" data-id="${k}">${l}</button>`).join('')}</div><div style="height:8px"></div>${ids.map((i, k) => {
       if (val(i) !== prev) { no = k + 1; prev = val(i); }
+      if (!hit(i)) return '';
       return `<button class="row" data-a="person" data-id="${i}"><b class="num">${no}</b>${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${standBy === 'wins' ? `Average finish ${m[i].avg.toFixed(1)}, played ${m[i].list.length}` : `${plural(m[i].wins, 'win')}, played ${m[i].list.length}`}</span></span><b class="stat">${val(i)}</b></button>`;
-    }).join('')}`;
+    }).join('')}${more}${q && !more && !ids.some(hit) ? '<p class="note" style="margin-top:12px">No one by that name.</p>' : ''}`;
 };
 const recordOf = id => {
   const r = results()[id]; if (!r) return '';
@@ -715,7 +785,8 @@ const pastSheet = id => () => {
     <button class="text" style="margin-top:12px" data-a="reopen" data-id="${id}">Go back to planning this one</button><br><button class="text red" data-a="delPast" data-id="${id}">Delete it</button>`);
 };
 /* typing in an old tournament: one block of names per team */
-let old = { name: '', text: '', date: '', where: '' };
+const blankOld = () => ({ name: '', text: '', date: '', where: '' });
+let old = blankOld(); // kept if you leave before saving
 function parseTeams(text) {
   const teams = []; let cur = null;
   const role = w => { const p = findPos(w, POSITIONS); return p === 'h' ? (/^\s*(op|rs|right)/i.test(w) ? 'op' : /^\s*(h|hit|pin)/i.test(w) ? 'h' : 'oh') : p; };
@@ -824,7 +895,7 @@ function pickList(tid, team) {
     return `<button class="row" data-a="pickOne" data-id="${i}" ${at} aria-pressed="${here}">${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc([about(i), o && !here ? 'on ' + within(t, () => teamName(o)) : ''].filter(Boolean).join(', '))}</span></span>${here ? `<span class="got">${svg('<path d="m5 12.500 4.500 4.500L19 7.500"/>', 20, 3)}</span>` : `<span class="btn link" style="line-height:36px">${o ? 'Move' : 'Add'}</span>`}</button>`;
   }).join('')}${same ? `<button class="text" style="margin-top:10px" data-a="pickNew" ${at}>Add a different ${esc(q)}</button>` : ''}${ids.length || q ? '' : '<p class="note" style="margin-top:14px">No players yet. Type a name to add one.</p>'}`;
 }
-const addPastSheet = () => head('Add a past tournament') + `<label class="lab" for="oldName" style="margin-top:4px">Name</label><input id="oldName" data-f="oldName" value="${esc(old.name)}" autocomplete="off">
+const addPastSheet = () => head('Add a past tournament', 'Cancel') + `<label class="lab" for="oldName" style="margin-top:4px">Name</label><input id="oldName" data-f="oldName" value="${esc(old.name)}" autocomplete="off">
   <div class="two"><div><span class="lab">Date</span>${dateField('oldDate', 'old', old.date)}</div><div><label class="lab" for="oldWhere">Place</label><input id="oldWhere" data-f="oldWhere" value="${esc(old.where)}" autocomplete="off" autocapitalize="words"></div></div>${calBox('old', old.date)}${venuePick(null, old.where, 'old')}
   <label class="lab" for="oldText">Teams</label><textarea id="oldText" data-f="oldText" rows="9" placeholder="Team Marcus&#10;Marcus, setter&#10;Jordan&#10;Kelsey&#10;&#10;Team Priya&#10;Priya&#10;Lucas">${esc(old.text)}</textarea><div id="oldOut">${oldOut()}</div>`;
 const freshNames = l => {
@@ -868,7 +939,7 @@ function parseList(text) {
   }
   return out;
 }
-const pasteSheet = () => head('Paste a list') + `<textarea id="pasteText" data-f="paste" rows="8" aria-label="List" placeholder="Setters&#10;Name&#10;Name&#10;&#10;Middles&#10;Name ✅">${esc(pasted)}</textarea><div id="pasteOut">${pasteOut()}</div>`;
+const pasteSheet = () => head('Paste a list', 'Cancel') + `<textarea id="pasteText" data-f="paste" rows="8" aria-label="List" placeholder="Setters&#10;Name&#10;Name&#10;&#10;Middles&#10;Name ✅">${esc(pasted)}</textarea><div id="pasteOut">${pasteOut()}</div>`;
 function pasteOut() {
   const l = parseList(pasted);
   if (!l.length) return `<p class="note" style="margin-top:12px">Put each name on its own line under its position. Marks next to a name count: ✉️ asked, ✅ yes, ❌ no.</p>`;
@@ -883,7 +954,7 @@ const slotSheet = (teamId, key) => () => {
   const rk = ranks(), score = i => (t.entries[i].pos === pid ? 0 : (P(i).also || []).includes(pid) ? 2 : 4) + (m[i] ? 1 : 0) + (t.entries[i].status === 'yes' ? 0 : 8);
   const ids = Object.keys(t.entries).filter(i => t.entries[i].status !== 'no' && i !== now).sort((a, b) => score(a) - score(b) || (rk[a] || 99) - (rk[b] || 99) || byName(a, b));
   return head(`${s.role}, ${teamName(team)}`) + (now ? `<div class="row"><span class="who">${face(now)}<span class="nm">${esc(P(now).name)}</span></span><button class="btn" data-a="clearSlot" data-id="${now}">Take off</button></div><span class="lab">Swap with</span>` : '') +
-    (ids.length ? ids.map(i => `<button class="row" data-a="assign" data-id="${i}" data-t="${teamId}" data-s="${esc(key)}">${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc([posName(t.entries[i].pos), rk[i] ? 'ranked ' + rk[i] : '', t.entries[i].status === 'yes' ? '' : "hasn't said yes"].filter(Boolean).join(', '))}</span></span><span class="note">${m[i] ? esc(teamName(m[i].team)) : ''}</span></button>`).join('') : '<p class="note">Add people on the List tab first.</p>');
+    (ids.length ? ids.map(i => `<button class="row" data-a="assign" data-id="${i}" data-t="${teamId}" data-s="${esc(key)}">${face(i)}<span style="flex:1"><span class="nm">${esc(P(i).name)}</span><span class="sub">${esc([posName(t.entries[i].pos), rk[i] ? 'ranked ' + rk[i] : '', t.entries[i].status === 'yes' ? '' : "hasn't said yes"].filter(Boolean).join(', '))}</span></span><span class="note">${m[i] ? esc(tightName(m[i].team)) : ''}</span></button>`).join('') : '<p class="note">Add people on the List tab first.</p>');
 };
 const placeSheet = id => () => {
   const t = T(), e = t.entries[id], all = slotsOf(), fits = p => e.pos === p || (P(id).also || []).includes(p);
@@ -944,7 +1015,7 @@ const themeSeg = () => `<div class="seg">${[['auto', 'Match phone'], ['light', '
 const toursSheet = () => head('Tournaments') + S.tours.filter(t => !t.done).map(t => { const y = Object.values(t.entries).filter(e => e.status === 'yes').length; return `<div class="row"><button class="who" data-a="pick" data-id="${t.id}"><span><span class="nm" style="${t.id === T().id ? 'font-weight:700' : ''}">${esc(t.name)}</span><span class="sub">${esc([shortDate(t.date), t.where, y + ' said yes'].filter(Boolean).join(', '))}</span></span></button><button class="btn" data-a="editTour" data-id="${t.id}">Edit</button></div>`; }).join('') +
   `<span class="lab">Past tournaments</span>${past().map(t => `<button class="row" data-a="past" data-id="${t.id}"><span style="flex:1"><span class="nm">${esc(t.name)}</span><span class="sub">${esc([shortDate(t.date), t.where].filter(Boolean).join(' at ') || 'No date or place yet')}</span><span class="sub">${esc(winners(t) ? 'Won by ' + winners(t) : 'No results yet')}</span></span><span class="btn link" style="line-height:36px">See teams</span></button>`).join('') || '<p class="note">None saved yet.</p>'}
   <button class="text" data-a="addPast">Add a past tournament</button>${past().length ? '<br><button class="text" data-a="standings">Standings: wins and average finish</button><br><button class="text" data-a="pairs">Who has played together most</button>' : ''}
-  <span class="lab">Done with ${esc(T().name)}?</span><button class="cta" data-a="newTour" data-s="same">Start ${esc(nextName().replace('Dumpster Battle ', ''))} with the same people</button><button class="cta alt" data-a="newTour">Start ${esc(nextName().replace('Dumpster Battle ', ''))} with an empty list</button><p class="note" style="margin-top:8px">${esc(T().name)} and its teams move to past tournaments.</p>
+  <span class="lab">Done with ${esc(T().name)}?</span><button class="cta alt" data-a="newTour" data-s="same">Start ${esc(nextName().replace('Dumpster Battle ', ''))} with the same people</button><button class="cta alt" data-a="newTour">Start ${esc(nextName().replace('Dumpster Battle ', ''))} with an empty list</button><p class="note" style="margin-top:8px">${esc(T().name)} and its teams move to past tournaments.</p>
   <span class="lab">Appearance</span>${themeSeg()}
   <span class="lab">DB Committee</span>${Sync.available ? `<p class="note">${Sync.code ? crewLine() : 'Only on this phone right now.'}</p><button class="text" data-a="crew">${Sync.code ? 'Manage the committee' : 'Share with the DB Committee'}</button>` : '<p class="note">Sharing between phones isn\'t set up yet, so everything stays on this phone.</p>'}
   <span class="lab">Players</span><button class="text" data-a="players">Let players follow along</button>
@@ -1026,20 +1097,25 @@ document.addEventListener('pointermove', e => {
   const old = fingers.get(e.pointerId); if (!old || !$('#crop')) return;
   const dist = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); };
   const before = fingers.size === 2 ? dist() : 0; fingers.set(e.pointerId, e);
-  crop.cx -= (e.clientX - old.clientX) / crop.k / fingers.size; crop.cy -= (e.clientY - old.clientY) / crop.k / fingers.size;
+  crop.cx -= (e.clientX - old.clientX) / Z / crop.k / fingers.size; crop.cy -= (e.clientY - old.clientY) / Z / crop.k / fingers.size;
   if (before) { crop.zoom = Math.max(1, Math.min(5, crop.zoom * dist() / before)); $('#zoom').value = crop.zoom; }
   placeCrop();
 });
 for (const n of ['pointerup', 'pointercancel']) document.addEventListener(n, e => fingers.delete(e.pointerId));
 
 /* ---------- actions ---------- */
+let tap = {};
+const tapped = id => Date.now() - tap.at < 400 && (tap.gone || tap.id === id);
 const A = {
-  undo() { $('#toast').classList.remove('on'); undoFn?.(); },
-  tab(d) { ui.tab = d.id; ui.pick = null; render(); $('#main').scrollTop = 0; },
+  undo() { kept = false; $('#toast').classList.remove('on'); undoFn?.(); },
+  hush() { hush(); },
+  tab(d) { ui.tab = d.id; ui.pick = ui.up = ui.held = null; render(); $('#main').scrollTop = 0; },
   jump(d) { if (ui.filter !== 'all') { ui.filter = 'all'; render(); } document.getElementById('g-' + d.id)?.scrollIntoView({ behavior: 'auto' }); },
-  filter(d) { ui.filter = d.id; render(); },
+  filter(d) { ui.filter = d.id; ui.held = null; render(); },
   close() { closeSheet(); },
   status(d) {
+    // A row can turn into something else, or slide away, under a double tap.
+    if (!sheets.length) { if (tapped(d.id)) return; tap = { id: d.id, at: Date.now(), gone: d.s === 'no' || ui.filter !== 'all' }; }
     const e = T().entries[d.id], on = placed()[d.id];
     const msg = d.s === 'no' ? `${P(d.id).name} is out${on ? ` and off ${teamName(on.team)}` : ''}` : sheets.length ? '' : `${P(d.id).name}: ${STATUS[d.s].toLowerCase()}`;
     change(() => { e.status = d.s; if (d.s === 'no') unassign(d.id); }, msg);
@@ -1065,39 +1141,46 @@ const A = {
   viewAs(d) { setLook({ view: d.id }); render(); },
   me(d) { me = me === d.id ? null : d.id; try { me ? localStorage.setItem('me', me) : localStorage.removeItem('me'); } catch {} render(); drawSheet(); },
   playTab(d) { ui.play = d.id; render(); },
-  game(d) { openSheet(gameSheet(d.id)); },
+  game(d) { const g = findGame(d.id); setAt = g ? setFor(g) : 0; openSheet(Object.assign(gameSheet(d.id), { game: true })); },
+  setTo(d) { setAt = +d.s; drawSheet(); },
   point(d) { const v = (findGame(d.id)?.r?.[d.s] || 0) + +d.n; change(() => setPoint(d.id, d.s, v)); },
   finalScore(d) {
-    const g = findGame(d.id), w = g && ahead(g.r); if (!w) return toast("It can't end in a tie");
-    const name = shortName(pair(g)[w === 'a' ? 0 : 1]); closeSheet(); change(() => { g.r.done = true; settle(); }, `${name} won`);
+    const g = findGame(d.id), w = g && ahead(g.r); if (!w) return;
+    const name = shortName(pair(g)[w === 'a' ? 0 : 1]); closeSheet(); change(() => { g.r.done = true; settle(); }, () => {
+      // A corrected winner sends different teams on, so later scores no longer count.
+      const l = started() ? bracket().shown.filter(x => x.a.team && x.b.team && !x.r && T().games[x.id]?.done).map(x => x.name || 'Game ' + x.n) : [];
+      return `${name} won` + (l.length ? `. ${l.join(' and ')} ${l.length > 1 ? 'need' : 'needs'} a new score` : '');
+    });
   },
   fixScore(d) { change(() => { delete findGame(d.id).r.done; settle(); }); },
   bestOf(d) { change(() => { if (+d.id === 1) T().bo = 1; else delete T().bo; settle(); }); },
   seedSheet() { seedIds = poolTable().map(r => r.x.id); openSheet(seedSheet); },
   seedUp(d) { const i = +d.id; [seedIds[i - 1], seedIds[i]] = [seedIds[i], seedIds[i - 1]]; drawSheet(); },
   startBracket() { closeSheet(); ui.play = 'bracket'; change(() => { const t = T(); for (const g in t.games) if (g.startsWith('b:')) delete t.games[g]; seedIds.forEach((id, i) => { const x = t.teams.find(y => y.id === id); if (x) x.sd = i + 1; }); }, 'Bracket is set'); $('#main').scrollTop = 0; },
-  resetBracket() { change(() => { const t = T(); for (const g in t.games) if (g.startsWith('b:')) delete t.games[g]; for (const x of t.teams) { delete x.sd; delete x.f; } }, 'Bracket cleared'); },
+  resetBracket() { change(() => { const t = T(); for (const g in t.games) if (g.startsWith('b:')) delete t.games[g]; for (const x of t.teams) { delete x.sd; delete x.f; } }, 'Bracket cleared', { keep: true }); },
   note(d) { const t = tourOf(d.t); let id = d.id; if (!id) { id = uid(); (t.notes ||= {})[id] = { id, text: '', at: Date.now() }; } openSheet(noteSheet(d.t, id)); if (!d.id) $('#noteText').focus(); },
   delNote(d) { closeSheet(); change(() => { delete tourOf(d.t).notes[d.id]; }, 'Note deleted'); },
   addPics(d) { picsFor = d.id; $('#picsInput').value = ''; $('#picsInput').click(); },
   pic(d) { openSheet(picSheet(d.t, d.id)); },
   async sharePic(d) { const f = toFile(photos[d.id].full, 'Dumpster Battle'); if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } } offerFile(f); },
-  delPic(d) { closeSheet(); if (Sync.code) setTimeout(() => { if (!hasPic(d.id)) Sync.req('/photos/' + d.id, 'DELETE').catch(() => {}); }, 6000); change(() => { delete tourOf(d.t).pics[d.id]; }, 'Photo deleted'); },
-  person(d) { openSheet((WATCH ? playerSheet : personSheet)(d.id)); },
-  newPerson() { const id = uid(); change(() => { S.people[id] = { id, name: 'New person', pos: null, also: [] }; }); openSheet(personSheet(id)); $('#pname').value = ''; $('#pname').placeholder = 'Name'; $('#pname').focus(); },
+  delPic(d) { closeSheet(); if (Sync.code) setTimeout(() => { if (!hasPic(d.id)) Sync.req('/photos/' + d.id, 'DELETE').catch(() => {}); }, 6000); change(() => { delete tourOf(d.t).pics[d.id]; }, 'Photo deleted', { keep: true, undone: () => resend(d.id) }); },
+  person(d) { if (!sheets.length && tapped(d.id)) return; openSheet((WATCH ? playerSheet : personSheet)(d.id)); },
+  newPerson() { const id = uid(); change(() => { S.people[id] = { id, name: 'New person', pos: null, also: [] }; }); openSheet(Object.assign(personSheet(id), { gone() { // left without a name: don't keep a blank person
+    const p = P(id); if (p?.name === 'New person' && !p.ph && !S.tours.some(t => t.entries[id])) change(() => { delete S.people[id]; });
+  } })); $('#pname').value = ''; $('#pname').placeholder = 'Name'; $('#pname').focus(); },
   pos(d) { change(() => { const e = T().entries[d.id], p = P(d.id); if (e) { e.pos = d.s; p.pos ||= d.s; } else p.pos = d.s; }); },
   also(d) { change(() => { const p = P(d.id), a = p.also || []; p.also = a.includes(d.s) ? a.filter(x => x !== d.s) : [...a, d.s]; }); },
   unlist(d) { closeSheet(); change(() => { unassign(d.id); delete T().entries[d.id]; }, `${P(d.id).name} is off the list`); },
   enlist(d) { change(() => enlist(d.id)); toast(`${P(d.id).name} is on the list`); },
-  delPerson(d) { closeSheet(); if (Sync.code) setTimeout(() => { if (!P(d.id)) Sync.req('/photos/' + d.id, 'DELETE').catch(() => {}); }, 6000); change(() => { for (const t of S.tours) { unassign(d.id, t); delete t.entries[d.id]; } delete S.people[d.id]; }, `${P(d.id).name} deleted`); },
-  add(d) { add = { q: '', pos: d.id || null }; openSheet(addSheet); },
+  delPerson(d) { const n = P(d.id).name; closeSheet(); if (Sync.code) setTimeout(() => { if (!P(d.id)) Sync.req('/photos/' + d.id, 'DELETE').catch(() => {}); }, 6000); change(() => { for (const t of S.tours) { unassign(d.id, t); delete t.entries[d.id]; } delete S.people[d.id]; }, n + ' deleted', { keep: true, undone: () => resend(d.id) }); },
+  add(d) { add = { q: '', pos: d.id || null, now: [] }; openSheet(Object.assign(addSheet, { tall: true })); },
   addPos(d) { add.pos = add.pos === d.s ? null : d.s; $('#addPos').innerHTML = addPos(); $('#addList').innerHTML = addList(); },
-  addNew() { const n = add.q.trim(); if (!n) return; const id = person(n, add.pos); if (T().entries[id]) return; add.q = ''; change(() => enlist(id, add.pos)); toast(n + ' added'); $('#addName').focus(); },
-  addTwin() { const n = add.q.trim(); if (!n) return; add.q = ''; change(() => enlist(newOne(n, add.pos), add.pos), 'Another ' + n + ' added'); },
-  addOld(d) { add.q = ''; change(() => enlist(d.id, add.pos)); toast(P(d.id).name + ' added'); },
-  paste() { pasted = ''; openSheet(pasteSheet); $('#pasteText').focus(); },
+  addNew() { const n = add.q.trim(); if (!n) return; const id = person(n, add.pos); if (T().entries[id]) return; add.q = ''; add.now.unshift(id); change(() => enlist(id, add.pos)); $('#addName').focus(); },
+  addTwin() { const n = add.q.trim(); if (!n) return; add.q = ''; change(() => { const id = newOne(n, add.pos); add.now.unshift(id); enlist(id, add.pos); }); },
+  addOld(d) { add.q = ''; add.now.unshift(d.id); change(() => enlist(d.id, add.pos)); },
+  paste() { openSheet(pasteSheet); $('#pasteText').focus(); },
   doPaste() {
-    const l = parseList(pasted); closeSheet(true);
+    const l = parseList(pasted); pasted = ''; closeSheet(true);
     change(() => { for (const x of l) { const id = person(x.name, x.pos); if (!T().entries[id]) enlist(id, x.pos, x.status); } }, `Added ${l.length}`);
   },
   photo(d) { photoFor = d.id; $('#photoInput').value = ''; $('#photoInput').click(); },
@@ -1110,25 +1193,27 @@ const A = {
     photos[c.id] = rec; P(c.id).ph = rec.at; closeSheet(); save(); render();
   },
   team(d) { ui.team = +d.id; const y = $('#main').scrollTop; render(); $('#main').scrollTop = y; },
-  rankBy(d) { ui.rank = d.id; render(); },
+  rankBy(d) { ui.rank = d.id; ui.up = null; render(); },
   rankNext(d) { change(() => { const ids = coming(ui.rank), n = ids.filter(i => T().entries[i].r != null).length; moveRank(ids, ids.indexOf(d.id), n); }); },
+  rankPick(d) { ui.up = ui.up === d.id ? null : d.id; render(); },
+  rankMove(d) { const ids = coming(ui.rank), a = ids.indexOf(d.id), b = a + +d.s; if (b >= 0 && b < ids.length) change(() => moveRank(ids, a, b)); },
   clearRanks() { const pos = ui.rank; change(() => { for (const i of coming(pos)) delete T().entries[i].r; }, 'Ranking cleared'); },
   pickUp(d) { ui.pick = ui.pick === d.id ? null : d.id; render(); },
   drop() { ui.pick = null; render(); },
-  offTeam() { const id = ui.pick; ui.pick = null; change(() => unassign(id)); },
+  offTeam() { const id = ui.pick; ui.pick = null; swap(() => unassign(id)); },
   spot(d) {
     const team = T().teams.find(t => t.id === d.t), now = lineup(team)[d.s], id = T().entries[ui.pick] ? ui.pick : null;
-    if (id === now || !id) { if (!T().entries[now]) return toast('Tap a person first, then the spot'); ui.pick = id ? null : now; return render(); }
-    ui.pick = null; change(() => assign(id, team, d.s));
+    if (id === now || !id) { if (!T().entries[now]) return openSheet(slotSheet(d.t, d.s)); ui.pick = id ? null : now; return render(); }
+    ui.pick = null; swap(() => assign(id, team, d.s));
   },
   slot(d) { openSheet(slotSheet(T().teams[ui.team].id, d.id)); },
   place(d) { openSheet(placeSheet(d.id)); },
-  assign(d) { closeSheet(); change(() => assign(d.id, T().teams.find(t => t.id === d.t), d.s)); },
-  clearSlot(d) { closeSheet(); change(() => unassign(d.id)); },
+  assign(d) { closeSheet(); swap(() => assign(d.id, T().teams.find(t => t.id === d.t), d.s)); },
+  clearSlot(d) { closeSheet(); swap(() => unassign(d.id)); },
   teamMenu() { openSheet(teamMenu); },
   kind(d) { change(() => { T().teams[ui.team].k = +d.id; }); },
   fill() { closeSheet(); change(fillTeams, 'Open spots filled'); },
-  clearTeams() { closeSheet(); change(() => { T().lineup = {}; }, 'Teams cleared'); },
+  clearTeams() { closeSheet(); change(() => { T().lineup = {}; }, 'Teams cleared', { keep: true }); },
   shareTeams() { shareText([T().name, whenWhere(T())].filter(Boolean).join('\n') + '\n\n' + T().teams.map(teamText).join('\n\n')); },
   export() { const t = T().teams[ui.team]; ex = { team: t, labels: false, all: teamPlayers(t), have: [], files: null, urls: [] }; openSheet(exportSheet); prepExport(t, false); },
   labels() { prepExport(ex.team, !ex.labels); },
@@ -1171,7 +1256,7 @@ const A = {
   newTour(d) {
     const from = T(), t = newTour(nextName(), from);
     if (d.s) for (const [id, e] of Object.entries(from.entries)) t.entries[id] = { pos: e.pos, status: 'todo', ...(e.r != null ? { r: e.r } : {}) };
-    change(() => { from.done = true; S.tours.unshift(t); S.cur = t.id; ui.team = -1; ui.filter = 'all'; ui.pick = null; }, `${from.name} saved to past tournaments`); ui.play = null; openSheet(editTour); if (within(from, () => Object.keys(placed()).length && !(started() && bracket().champ))) openSheet(resultSheet(from.id));
+    change(() => { from.done = true; S.tours.unshift(t); S.cur = t.id; ui.team = -1; ui.filter = 'all'; ui.pick = null; }, `${from.name} saved to past tournaments`, { keep: true, undone: () => closeSheet(true) }); ui.play = null; openSheet(editTour); if (within(from, () => Object.keys(placed()).length && !(started() && bracket().champ))) openSheet(resultSheet(from.id));
   },
   place1(d) { change(() => { const x = S.tours.find(t => t.id === d.t).teams.find(x => x.id === d.id); if (x.f === +d.s) delete x.f; else x.f = +d.s; }); },
   venue(d) { if (d.id === 'old') { old.where = d.s; return drawSheet(); } change(() => { S.tours.find(t => t.id === d.id).where = d.s; }); },
@@ -1184,10 +1269,10 @@ const A = {
   standBy(d) { standBy = d.id; if (WATCH) render(); else drawSheet(); },
   past(d) { openSheet((WATCH ? playerPast : pastSheet)(d.id)); },
   pairs() { openSheet(pairsSheet); },
-  addPast() { const have = new Set(S.tours.map(verOf)); let v = Math.max(1, verOf(T()) - 1); while (v > 1 && have.has(v)) v--; old = { name: 'Dumpster Battle v' + v, text: '', date: '', where: '' }; openSheet(addPastSheet); },
-  savePast() { const l = parseTeams(old.text); const t = buildPast(old.name.trim() || 'Past tournament', l); t.date = old.date; t.where = old.where.trim(); closeSheet(); change(() => S.tours.push(t), `${t.name} saved`); openSheet(resultSheet(t.id)); },
+  addPast() { if (old.text.trim() || old.date || old.where) return openSheet(addPastSheet); const have = new Set(S.tours.map(verOf)); let v = Math.max(1, verOf(T()) - 1); while (v > 1 && have.has(v)) v--; old = { name: 'Dumpster Battle v' + v, text: '', date: '', where: '' }; openSheet(addPastSheet); },
+  savePast() { const l = parseTeams(old.text); const t = buildPast(old.name.trim() || 'Past tournament', l); t.date = old.date; t.where = old.where.trim(); old = blankOld(); closeSheet(); change(() => S.tours.push(t), `${t.name} saved`); openSheet(resultSheet(t.id)); },
   startPast() {
-    const t = buildPast(old.name.trim() || 'Past tournament', [1, 2, 3, 4].map(() => ({ name: '', players: [] }))); t.date = old.date; t.where = old.where.trim();
+    const t = buildPast(old.name.trim() || 'Past tournament', [1, 2, 3, 4].map(() => ({ name: '', players: [] }))); t.date = old.date; t.where = old.where.trim(); old = blankOld();
     closeSheet(); change(() => S.tours.push(t), `${t.name} saved`); openSheet(pastSheet(t.id)); openSheet(mendSheet(t.id));
   },
   mendPast(d) { openSheet(mendSheet(d.id)); },
@@ -1196,7 +1281,7 @@ const A = {
   mendRole(d) { const t = tourOf(d.t); let had; change(() => within(t, () => { const on = placed()[d.id]; if (on && roleOf(on.key) !== d.s) had = putOn(d.id, on.team, d.s); })); if (had) toast(`${P(had).name} moved to outside`); },
   mendTeam(d) { const t = tourOf(d.t); change(() => within(t, () => { const on = placed()[d.id], x = t.teams.find(y => y.id === d.s), r = on && roleOf(on.key); if (on && x && on.team !== x) putOn(d.id, x, r === 'op' && t.entries[lineup(x)['op:0']] ? 'oh' : r); })); },
   mendOff(d) { closeSheet(); change(() => unassign(d.id, tourOf(d.t)), `${P(d.id).name} is off the team`); },
-  pickFor(d) { pickQ = ''; if (T().done || !Object.keys(T().entries).length) pickFrom = 'all'; openSheet(pickSheet(d.t, d.id)); },
+  pickFor(d) { pickQ = ''; if (T().done || !Object.keys(T().entries).length) pickFrom = 'all'; openSheet(Object.assign(pickSheet(d.t, d.id), { tall: true })); },
   pickFrom(d) { pickFrom = d.id; pickQ = ''; drawSheet(); },
   pickOne(d) {
     const t = tourOf(d.t), was = within(t, placed)[d.id], x = t.teams.find(y => y.id === d.s); if (!x) return; pickQ = '';
@@ -1209,8 +1294,8 @@ const A = {
   saveMend() { const l = parseTeams(mend.text), t = tourOf(mend.id); closeSheet(); if (t && l.length) change(() => mendTeams(t, l), 'Teams updated'); },
   sharePast(d) { const t = S.tours.find(x => x.id === d.id); shareText(within(t, () => [t.name, shortDate(t.date), t.where].filter(Boolean).join('\n') + '\n\n' + t.teams.filter(x => teamPlayers(x).length).map(teamText).join('\n\n').replace(/^Player: /gm, ''))); },
   reopen(d) { closeSheet(true); change(() => { delete S.tours.find(t => t.id === d.id).done; S.cur = d.id; ui.team = -1; }, 'Back to planning'); },
-  delPast(d) { const t = S.tours.find(x => x.id === d.id); closeSheet(); change(() => { S.tours = S.tours.filter(x => x !== t); }, t.name + ' deleted'); },
-  delTour() { const n = T().name; closeSheet(true); change(() => { const x = T().id; S.tours = S.tours.filter(t => t.id !== x); S.cur = T().id; }, n + ' deleted'); },
+  delPast(d) { const t = S.tours.find(x => x.id === d.id); closeSheet(); change(() => { S.tours = S.tours.filter(x => x !== t); }, t.name + ' deleted', { keep: true }); },
+  delTour() { const n = T().name; closeSheet(true); change(() => { const x = T().id; S.tours = S.tours.filter(t => t.id !== x); S.cur = T().id; }, n + ' deleted', { keep: true }); },
   teams(d) {
     const t = T(); if (started()) return toast('Clear the bracket before changing the teams');
     if (d.s > 0) { if (t.teams.length < 8) change(() => t.teams.push({ id: uid(), name: '', k: t.teams.length % 8 })); }
@@ -1218,7 +1303,7 @@ const A = {
   },
   need(d) { change(() => { const p = posOf(d.id); p.n = Math.max(0, Math.min(6, p.n + +d.s)); }); },
   editPos(d) { openSheet(posSheet(d.id)); },
-  addPosition() { const id = 'x' + uid(); change(() => T().positions.push({ id, name: 'New position', n: 1 })); openSheet(posSheet(id)); $('#posname').select(); },
+  addPosition() { const id = 'x' + uid(); change(() => T().positions.push({ id, name: 'New position', n: 1 })); openSheet(Object.assign(posSheet(id), { gone() { if (posOf(id)?.name === 'New position') change(() => { T().positions = T().positions.filter(p => p.id !== id); }); } })); $('#posname').select(); },
   delPos(d) { const n = posName(d.id); if (T().positions.length < 2) return toast('Keep at least one position'); closeSheet(); change(() => { T().positions = T().positions.filter(p => p.id !== d.id); }, n + ' removed'); },
   async backup() {
     const f = new File([JSON.stringify({ dumpster: 1, state: S, photos })], `dumpster-battle-backup-${new Date().toLocaleDateString('en-CA')}.json`, { type: 'application/json' });
@@ -1247,7 +1332,7 @@ function validBackup(b) {
 const restoreSheet = () => head('Open this backup?', 'Cancel') + `<p style="margin-bottom:16px">It has ${plural(incoming.state.tours.length, 'tournament')} and ${Object.keys(incoming.state.people).length} people. It replaces everything on this phone${Sync.code ? ' and for the whole committee' : ''}.</p><button class="cta" data-a="doRestore">Replace with backup</button>`;
 
 document.addEventListener('click', e => {
-  if (e.target.id === 'scrim') return closeSheet(true);
+  if (e.target.id === 'scrim') return leave();
   const b = e.target.closest('[data-a]'); if (b && !b.disabled && (!WATCH || CAN.includes(b.dataset.a))) A[b.dataset.a](b.dataset);
 });
 document.addEventListener('keydown', e => {
@@ -1262,6 +1347,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('input', e => {
   const el = e.target, v = el.value, f = el.dataset.f;
   if (el.id === 'peopleSearch') { ui.q = v; $('#faces').innerHTML = facesGrid(); return; }
+  if (el.id === 'statSearch') { ui.sq = v; $('#standing').innerHTML = standBody(); return; }
   if (f === 'addq') { add.q = v; $('#addList').innerHTML = addList(); return; }
   if (f === 'paste') { pasted = v; $('#pasteOut').innerHTML = pasteOut(); return; }
   if (f === 'oldName') { old.name = v; return; }
@@ -1272,7 +1358,7 @@ document.addEventListener('input', e => {
   if (f === 'pastWhere' || f === 'pastCom' || (f === 'pastName' && v.trim())) { const t = S.tours.find(x => x.id === el.dataset.id); if (f === 'pastWhere') t.where = v.trim(); else if (f === 'pastCom') t.com = v.trim(); else t.name = v.trim(); save(); return; }
   if (f === 'score') {
     const c = v.replace(/\D/g, '').slice(0, 2); if (c !== v) el.value = c; setPoint(el.dataset.id, el.dataset.s, c === '' ? null : +c); save(); render();
-    const g = findGame(el.dataset.id); if (g && $('#finalBtn')) { $('#finalBtn').innerHTML = finalText(g); $('#finalBtn').className = 'cta' + (inOrder(g) ? '' : ' alt'); } return;
+const g = findGame(el.dataset.id); if (g && $('#fin')) { $('#fin').innerHTML = finish(g); for (const b of document.querySelectorAll('[data-a=point][data-n="1"]')) b.disabled = overAt(g, setAt); } return;
   }
   if (f === 'memo') { const p = P(el.dataset.id); if (p) { p.memo = v; save(); } return; }
   if (f === 'note') { const n = tourOf(el.dataset.t)?.notes?.[el.dataset.id]; if (n) { n.text = v; save(); render(); } return; }
@@ -1293,13 +1379,19 @@ $('#picsInput')?.addEventListener('change', e => e.target.files.length && addPic
 $('#restoreInput')?.addEventListener('change', async e => {
   try { incoming = JSON.parse(await e.target.files[0].text()); if (!validBackup(incoming)) throw 0; openSheet(restoreSheet); } catch { toast("That isn't a Dumpster Battle backup"); }
 });
-{ // pull the sheet down to close it
-  let y0 = null, dy = 0; const g = $('#grab'), s = $('#sheet');
-  g.addEventListener('pointerdown', e => { y0 = e.clientY; dy = 0; g.setPointerCapture(e.pointerId); s.style.transition = 'none'; });
-  g.addEventListener('pointermove', e => { if (y0 !== null) s.style.transform = `translateY(${dy = Math.max(0, e.clientY - y0)}px)`; });
-  const end = () => { if (y0 === null) return; y0 = null; s.style.transition = ''; s.style.transform = ''; if (dy > 90) closeSheet(true); };
-  g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end);
+{ // pull the sheet down by its top to close it
+  let y0 = null, dy = 0; const s = $('#sheet');
+  s.addEventListener('pointerdown', e => { if (!e.target.closest('#grab, .sh') || e.target.closest('button')) return; y0 = e.clientY; dy = 0; s.setPointerCapture(e.pointerId); s.style.transition = 'none'; });
+  s.addEventListener('pointermove', e => { if (y0 !== null) s.style.transform = `translateY(${dy = Math.max(0, e.clientY - y0)}px)`; });
+  const end = () => { if (y0 === null) return; y0 = null; s.style.transition = ''; s.style.transform = ''; if (dy > 90) leave(); };
+  s.addEventListener('pointerup', end); s.addEventListener('pointercancel', end);
 }
+for (const n of ['resize', 'scroll']) window.visualViewport?.addEventListener(n, dodgeKeys);
+document.addEventListener('focusout', () => setTimeout(dodgeKeys, 60));
+if (WATCH) addEventListener('popstate', e => {
+  if (e.state?.sheet) return; if (!sheets.length) return history.back();
+  closeSheet(); if (sheets.length) history.pushState({ sheet: 1 }, '');
+});
 
 (async () => {
   try {
@@ -1312,14 +1404,14 @@ $('#restoreInput')?.addEventListener('change', async e => {
   if (!S) { const t = newTour('Dumpster Battle v7'); S = { v: 1, people: {}, tours: [t], cur: t.id }; }
   last = encode(S);
   Sync.on = {
-    status() { if (WATCH || sheets.length || Sync.state === 'moved' || $('.alert')) redraw(); },
-    data(m) { load(m); last = encode(S); store(); redraw(); },
+    status() { if (WATCH || sheets.length || ui.tab === 'play' || Sync.state === 'moved' || $('.alert')) redraw(); },
+    data(m) { got = true; load(m); last = encode(S); store(); redraw(); },
     photos: () => photos,
     uploaded(id) { delete photos[id].dirty; DB.set('photo:' + id, photos[id]).catch(() => {}); },
     wanted: () => [...Object.values(S.people).map(p => [p.id, p.ph]), ...S.tours.flatMap(t => Object.entries(t.pics || {}))].filter(([i, at]) => at && photos[i]?.at !== at && !photos[i]?.dirty).map(x => x[0]),
     async photo(id, rec) { photos[id] = rec; await DB.set('photo:' + id, rec).catch(() => {}); redraw(); },
   };
-  render();
+  sizeText(); render();
   let c = Sync.available && await DB.get('sync').catch(() => null);
   if (WATCH) {
     const code = new URLSearchParams(location.search).get('c')?.toLowerCase().match(/^[a-z0-9]{16}$/)?.[0];
@@ -1328,7 +1420,8 @@ $('#restoreInput')?.addEventListener('change', async e => {
   }
   if (c) { Sync.code = c.code; Sync.pending = c.pending; Sync.owner = c.owner; Sync.next = c.next; if (WATCH) { Sync.keep(); render(); } if (Sync.next) Sync.settleMove(true); else Sync.listen(); }
   addEventListener('online', () => Sync.wake());
-  document.addEventListener('visibilitychange', () => document.hidden || Sync.wake());
+  addEventListener('offline', () => { if (Sync.code && !lostCrew()) Sync.lost(); });
+  document.addEventListener('visibilitychange', () => { awake(); if (document.hidden) return; ui.held = null; if (sizeText()) redraw(); Sync.wake(); });
   navigator.storage?.persist?.().catch(() => {});
   if (location.protocol === 'https:') navigator.serviceWorker?.register('sw.js').catch(() => {});
 })();
