@@ -540,11 +540,36 @@ function viewPeople() {
   return `<header class="top"><div class="bar"><h1 class="title" >People</h1><button class="round" data-a="newPerson" aria-label="New person">${svg(I.plus, 24, 2.6)}</button></div>
     <input class="search" id="peopleSearch" type="search" placeholder="Search" aria-label="Search people" value="${esc(ui.q)}"></header><div id="faces">${facesGrid()}</div>`;
 }
+// How the People tab looks and sorts. Kept on this phone only, so everyone can have it their own way.
+const VIEWS = { large: ['Large photos', '<path d="M4.500 4.500h15v15h-15z"/>'], grid: ['Small photos', '<path d="M4 4h6.500v6.500H4zM13.500 4H20v6.500h-6.500zM4 13.500h6.500V20H4zM13.500 13.500H20V20h-6.500z"/>'], list: ['List', '<path d="M4 6h16M4 12h16M4 18h16"/>'] };
+const SORTS = { first: 'First name', last: 'Last name', pos: 'Position', played: 'Most tournaments', wins: 'Most wins', avg: 'Best average finish', recent: 'Most recent' };
+let look = { view: 'grid', sort: 'first' };
+try { const l = JSON.parse(localStorage.getItem('look')) || {}; if (Object.hasOwn(VIEWS, l.view)) look.view = l.view; if (Object.hasOwn(SORTS, l.sort)) look.sort = l.sort; } catch {}
+const setLook = o => { Object.assign(look, o); try { localStorage.setItem('look', JSON.stringify(look)); } catch {} };
+const lastName = i => P(i).name.trim().split(/\s+/).at(-1);
+function sortPeople(ids) { // [ids in order, what to say under each name]
+  const pos = i => posOf(P(i).pos)?.name || '', by = look.sort, r = results(), n = together().played, l = [...ids].sort(byName);
+  if (by === 'last') return [l.sort((a, b) => lastName(a).localeCompare(lastName(b))), pos];
+  if (by === 'pos') { const at = i => { const k = T().positions.findIndex(p => p.id === P(i).pos); return k < 0 ? 99 : k; }; return [l.sort((a, b) => at(a) - at(b)), () => '']; } // the headings already say it
+  if (by === 'played') return [l.sort((a, b) => (n[b] || 0) - (n[a] || 0)), i => n[i] ? plural(n[i], 'tournament') : 'None yet'];
+  if (by === 'wins') return [l.sort((a, b) => (r[b]?.wins || 0) - (r[a]?.wins || 0) || (r[a]?.avg || 99) - (r[b]?.avg || 99)), i => r[i] ? plural(r[i].wins, 'win') : 'No results'];
+  if (by === 'avg') return [l.sort((a, b) => (r[a]?.avg || 99) - (r[b]?.avg || 99) || (r[b]?.list.length || 0) - (r[a]?.list.length || 0)), i => r[i] ? r[i].avg.toFixed(1) + ' average' : 'No results'];
+  if (by === 'recent') { const at = {}; past().forEach((t, k) => within(t, () => { for (const i in placed()) at[i] ??= [k, t.name.replace('Dumpster Battle ', '')]; })); return [l.sort((a, b) => (at[a]?.[0] ?? 999) - (at[b]?.[0] ?? 999)), i => at[i] ? 'Last in ' + at[i][1] : 'Not yet']; }
+  return [l, pos];
+}
+const sortSheet = () => head('Sort by') + Object.entries(SORTS).map(([k, l]) => `<button class="row" data-a="sortBy" data-id="${k}" aria-pressed="${look.sort === k}"><span style="flex:1">${l}</span>${look.sort === k ? `<span class="got">${svg('<path d="m5 12.500 4.500 4.500L19 7.500"/>', 20, 3)}</span>` : ''}</button>`).join('');
 function facesGrid() {
-  const all = Object.keys(S.people).sort(byName), ids = all.filter(i => P(i).name.toLowerCase().includes(ui.q.toLowerCase()));
+  const all = Object.keys(S.people), [ids, sub] = sortPeople(all.filter(i => P(i).name.toLowerCase().includes(ui.q.toLowerCase())));
   const miss = all.filter(i => !photos[i]).length;
   if (!all.length) return `<div class="empty"><h2>Everyone you've played with</h2><p>Names and photos stay here between tournaments, so you only add someone once.</p><button class="cta" data-a="newPerson">Add someone</button></div>`;
-  return `${past().length && !ui.q ? '<div class="tools"><button class="cta alt" data-a="standings">Standings</button><button class="cta alt" data-a="pairs">Played together</button></div>' : ''}${miss && !ui.q ? `<p class="note" style="padding:14px 18px 0">${miss} of ${all.length} still ${miss === 1 ? 'needs' : 'need'} a photo.</p>` : ''}<div class="faces">${ids.map(i => `<button data-a="person" data-id="${i}">${face(i)}<span class="nm">${esc(P(i).name)}</span><span class="sub">${esc(posOf(P(i).pos)?.name || '')}</span></button>`).join('')}</div>${ids.length ? '' : '<p class="empty note">No one by that name.</p>'}`;
+  const list = look.view === 'list', card = i => list
+    ? `<button class="row" data-a="person" data-id="${i}">${face(i)}<span class="nm" style="flex:1">${esc(P(i).name)}</span><span class="note">${esc(sub(i))}</span></button>`
+    : `<button data-a="person" data-id="${i}">${face(i)}<span class="nm">${esc(P(i).name)}</span><span class="sub">${esc(sub(i))}</span></button>`;
+  const block = l => `<div class="${list ? 'plist' : 'faces ' + look.view}">${l.map(card).join('')}</div>`;
+  const groups = look.sort === 'pos' ? [...T().positions.map(p => p.id), null].map(p => [p, ids.filter(i => (posOf(P(i).pos) ? P(i).pos : null) === p)]).filter(g => g[1].length) : null;
+  return `${past().length && !ui.q ? '<div class="tools"><button class="cta alt" data-a="standings">Standings</button><button class="cta alt" data-a="pairs">Played together</button></div>' : ''}
+    <div class="look"><button class="btn" data-a="sorting">${svg('<path d="M7 5v14M3.500 15.500 7 19l3.500-3.500M14 6h7M14 12h5M14 18h3"/>', 18, 2)}<span class="nm">${SORTS[look.sort]}</span></button><div class="seg" role="group" aria-label="View">${Object.entries(VIEWS).map(([k, [l, d]]) => `<button class="${look.view === k ? 'on' : ''}" aria-pressed="${look.view === k}" aria-label="${l}" data-a="viewAs" data-id="${k}">${svg(d, 20, 2)}</button>`).join('')}</div></div>
+    ${miss && !ui.q ? `<p class="note" style="padding:12px 18px 0">${miss} of ${all.length} still ${miss === 1 ? 'needs' : 'need'} a photo.</p>` : ''}${groups ? groups.map(([p, l]) => `<h2 class="ph">${esc(p ? posName(p) : 'No position yet')}<span>${l.length}</span></h2>${block(l)}`).join('') : block(ids)}${ids.length ? '' : '<p class="empty note">No one by that name.</p>'}`;
 }
 
 function render() {
@@ -1029,6 +1054,9 @@ const A = {
   async watchOff() { try { watchCode = (await Sync.req('/watch', 'PUT', { on: false })).code; drawSheet(); toast('Link turned off. A new one will be different.'); } catch { toast("Couldn't reach the server"); } },
   sendWatch() { shareText(`Dumpster Battle: your stats, and live scores on game day.\n${location.origin}/watch?c=${watchCode}\n\nOpen it in Safari, then tap Share and Add to Home Screen to keep it.`); },
   pub() { change(() => { const t = T(); if (t.pub) delete t.pub; else t.pub = true; }); },
+  sorting() { openSheet(sortSheet); },
+  sortBy(d) { setLook({ sort: d.id }); closeSheet(); render(); $('#main').scrollTop = 0; },
+  viewAs(d) { setLook({ view: d.id }); render(); },
   me(d) { me = me === d.id ? null : d.id; try { me ? localStorage.setItem('me', me) : localStorage.removeItem('me'); } catch {} render(); drawSheet(); },
   playTab(d) { ui.play = d.id; render(); },
   game(d) { openSheet(gameSheet(d.id)); },
