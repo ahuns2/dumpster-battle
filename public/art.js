@@ -1,6 +1,9 @@
 'use strict';
-/* Drawings, as code. */
+/* All drawings in the app. Original art, drawn as code. Both heads face right in a 120 by 150 box. */
+const crow = (body, cut, eye) => `<path d="M-30 160C-26 112 -14 66 8 42 26 22 66 14 82 38 100 40 116 50 126 68 108 64 96 68 82 74 80 96 92 122 98 160Z" fill="${body}"/><path d="M83 60C96 57 108 59 119 64" stroke="${cut}" stroke-width="2" fill="none"/><path d="M50 47 74 53C69 60 58 59 50 47Z" fill="${eye}"/>`;
+const cat = (body, cut, eye) => `<path d="M-30 160C-28 120-18 90 4 68L-2 14C12 20 26 30 36 42 44 39 54 39 62 42L74 14C84 26 88 42 88 54 96 62 102 70 108 76 112 82 109 88 102 90 102 99 92 105 80 105 76 118 84 138 92 160Z" fill="${body}"/><path d="M102 90C96 91 90 90 85 86" stroke="${cut}" stroke-width="2" fill="none"/><path d="M60 62C69 58 79 59 85 66 77 70 67 69 60 62Z" fill="${eye}"/>`;
 // Each team wears a numbered jersey in its own color. Too small to read a number? Just the jersey.
 const KINDS = ['Orange', 'Red', 'Blue', 'Green', 'Purple', 'Yellow', 'Teal', 'Pink'].map((name, i) => ({ name, bg: `var(--t${i + 1})` }));
 const emblem = (k, s = 26) => `<svg width="${s}" height="${s}" viewBox="0 0 40 40" fill="currentColor" aria-hidden="true"><path d="M13 3.500 5 6.500Q3 7.300 2.400 9.300L.4 16.500Q.1 17.800 1.300 18.300L7 20.300Q8.200 20.600 8.600 19.500L9 18.500V34.500Q9 37 11.500 37H28.500Q31 37 31 34.500V18.500L31.400 19.500Q31.800 20.600 33 20.300L38.700 18.300Q39.900 17.800 39.600 16.500L37.600 9.300Q37 7.300 35 6.500L27 3.500Q20 11 13 3.500Z"/>${s < 18 ? '' : `<text x="20" y="30.500" text-anchor="middle" fill="var(--e)" style="font:800 19px Archivo,sans-serif">${k + 1}</text>`}</svg>`;
-const cover = (yes, total, note) => `<div class="cover"><b class="big">${yes}</b><div><p>of ${total} said yes</p><p class="left">${note}</p></div></div>`;
+const cover = (yes, total, note) => `<div class="cover"><svg viewBox="0 0 250 150" aria-hidden="true"><g transform="translate(14 10)">${crow('var(--a1)', 'var(--bg)', 'var(--k0)')}</g><g transform="translate(262 10) scale(-1 1)">${cat('var(--a2)', 'var(--bg)', 'var(--k1)')}</g></svg>
+  <div class="big">${yes}</div><p>of ${total} said yes</p><p class="left">${note}</p></div>`;

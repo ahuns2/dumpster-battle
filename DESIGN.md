@@ -43,7 +43,8 @@ Initials inside a photo square scale with the square. Names wrap. They are only 
 - Rows are split by a 1px line. A filled box is for something you tap or type in, or a game in the bracket.
 
 ## Drawing
-Numbered jerseys, the court and the bracket. No animals or mascots inside the app.
+Numbered jerseys, the court and the bracket. The crow and cat face off behind the count on the List tab.
+The owner asked to keep them, so they stay. No other animals or mascots.
 
 ## Words
 - Helper text only for a format, a limit or a consequence.
